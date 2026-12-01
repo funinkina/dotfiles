@@ -74,6 +74,8 @@ application/xhtml+xml=google-chrome.desktop;helium.desktop;
 image/png=org.gnome.Loupe.desktop;
 application/pdf=org.gnome.Papers.desktop;
 text/csv=wps-office-et.desktop;
+x-scheme-handler/sms=org.gnome.Shell.Extensions.GSConnect.desktop;
+x-scheme-handler/tel=org.gnome.Shell.Extensions.GSConnect.desktop;
 
 [Default Applications]
 application/rss+xml=userapp-Thunderbird-DMXKP3.desktop
