@@ -55,3 +55,6 @@ keybind = ctrl+shift+v=paste_from_selection
 keybind = ctrl+alt+i=inspector:toggle
 keybind = ctrl+f=start_search
 
+
+# Per-machine overrides (not in dotfiles), e.g. font-size on the Mac
+config-file = ?~/.config/ghostty/local

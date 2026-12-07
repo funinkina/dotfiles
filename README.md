@@ -23,7 +23,7 @@ GNOME Shell. They are stowed and kept warm, not in use. See "Inactive desktop" b
 | `btop`       | `~/.config/btop/btop.conf` (+ themes/)              | btop system monitor                               |
 | `electron`   | `~/.config/electron-flags.conf`                     | Electron app flags (Wayland etc.)                 |
 | `scripts`    | `~/.local/bin/*`                                    | Custom user scripts (e.g. `toggle-power-profile`) |
-| `applications`| `~/.local/share/applications/*.desktop`            | Extra launcher entries (Helium per-profile: Aryan / Libra AI) |
+| `applications`| `~/.local/share/applications/*.desktop`            | Extra launcher entries (Helium profile launcher) |
 | `satty`      | `~/.config/satty/{config.toml,overrides.css}`       | Satty screenshot annotation (theme + palette from Theme.qml) |
 | `wireplumber`| `~/.config/wireplumber/wireplumber.conf.d/` | `00-plasma-pa.conf` (device renames) + `50-ab13x-soft-volume.conf` (AB13X USB-C DAC: software volume, smooth low end / no cutoff) |
 | `claude`     | `~/.claude/{CLAUDE.md,settings.json,statusline.sh,skills/}` | Claude Code — global instructions, settings, status line, custom skills |

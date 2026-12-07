@@ -1,16 +1,17 @@
 [user]
 	name = Aryan Kushwaha
 	email = 59092136+funinkina@users.noreply.github.com 
-	signingkey = 4E2EEC9087516326DAEC7AFCC82715A7337D235B
+	# by email, not key ID: each machine has its own key for this address
+	signingkey = <59092136+funinkina@users.noreply.github.com>
 
-[includeIf "gitdir:~/LIbra/"]
-    path = ~/LIbra/.gitconfig-work
+[includeIf "gitdir/i:~/redacto/"]
+    path = ~/dotfiles/git/.gitconfig-redacto
 
 [core]
 	editor = nano
 	whitespace = error
 	preloadindex = true
-	excludesfile = /home/funinkina/.gitignore_global
+	excludesfile = ~/.gitignore_global
 	
 [status]
 	branch = true
@@ -25,8 +26,9 @@
 	type = cat-file -t
 	dump = cat-file -p
 
+# Linux: libsecret. macOS: no-op here; Apple/Homebrew git already set osxkeychain system-wide.
 [credential]
-	helper = libsecret
+	helper = "!f() { if [ \"$(uname)\" = Linux ]; then git credential-libsecret \"$@\"; fi; }; f"
 
 [credential "https://dev.azure.com"]
 	useHttpPath = true
@@ -34,7 +36,7 @@
 [credential "https://github.com"]
 	useHttpPath = true
 	helper = 
-	helper = !/usr/bin/gh auth git-credential
+	helper = !PATH=\"$PATH:/opt/homebrew/bin\" gh auth git-credential
 
 [init]
 	defaultBranch = main
@@ -46,7 +48,7 @@
 	required = true
 
 [gpg]
-	program = /bin/gpg
+	program = gpg
 
 [commit]
 	gpgsign = true
@@ -63,4 +65,4 @@
     confirm = always
 [credential "https://gist.github.com"]
 	helper = 
-	helper = !/usr/bin/gh auth git-credential
+	helper = !PATH=\"$PATH:/opt/homebrew/bin\" gh auth git-credential
