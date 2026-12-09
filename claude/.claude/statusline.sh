@@ -31,6 +31,11 @@ read_fields() {
       , (.rate_limits.seven_day.used_percentage  // "" | tostring)
       , .agent.name                                      // ""
       , (.pr.number                              // "" | tostring)
+      , (.rate_limits.five_hour.resets_at        // "" | tostring)
+      , (.rate_limits.seven_day.resets_at        // "" | tostring)
+      , (.prompt_cache.warm                      // "" | tostring)
+      , (.prompt_cache.expires_at                // "" | tostring)
+      , (.exceeds_200k_tokens                    // false | tostring)
       ] | .[]' 2>/dev/null
   else
     python3 -c '
@@ -70,22 +75,29 @@ print("\n".join([
     str(g("rate_limits", "seven_day", "used_percentage", default="")),
     str(g("agent", "name", default="")),
     str(g("pr", "number", default="")),
+    str(g("rate_limits", "five_hour", "resets_at", default="")),
+    str(g("rate_limits", "seven_day", "resets_at", default="")),
+    str(g("prompt_cache", "warm", default="")).lower(),
+    str(g("prompt_cache", "expires_at", default="")),
+    "true" if g("exceeds_200k_tokens", default=False) else "false",
 ]))
 ' 2>/dev/null
   fi
 }
 
-DEFAULTS=("?" "" "false" "$PWD" 0 0 0 200000 0 0 0 0 "" "" "" "")
+DEFAULTS=("?" "" "false" "$PWD" 0 0 0 200000 0 0 0 0 "" "" "" "" "" "" "" "" false)
 F=("${DEFAULTS[@]}")
 n=0
 while IFS= read -r line; do F[$n]=$line; n=$((n + 1)); done < <(printf '%s' "$input" | read_fields)
 
-((n >= 16)) || F=("${DEFAULTS[@]}")
+((n >= 21)) || F=("${DEFAULTS[@]}")
 
 model=${F[0]} effort=${F[1]} fast=${F[2]} dir=${F[3]}
 pct=${F[4]} tin=${F[5]} tout=${F[6]} ctxmax=${F[7]}
 cost=${F[8]} durms=${F[9]} added=${F[10]} removed=${F[11]}
 rl5=${F[12]} rl7=${F[13]} agent=${F[14]} pr=${F[15]}
+rs5=${F[16]} rs7=${F[17]} cwarm=${F[18]} cexp=${F[19]} big=${F[20]}
+now=$(date +%s)
 [[ -n $dir ]] || dir=$PWD
 
 R=$'\033[0m'  D=$'\033[2m'
@@ -101,17 +113,25 @@ human() { # tokens -> 842 / 56.2k / 200k / 1M
 
 line() { # pct -> 10-cell bar drawn with backgrounds, label centered on top
   local lbl="$1%" filled=$((($1+5)/10)) bg=$'\033[30;42m'
+  [[ -z $1 ]] && lbl='--' filled=0 # no rate-limit data yet (before first response)
   ((filled > 10)) && filled=10
-  (($1 >= 60)) && bg=$'\033[30;43m'
-  (($1 >= 85)) && bg=$'\033[30;41m'
+  ((${1:-0} >= 60)) && bg=$'\033[30;43m'
+  ((${1:-0} >= 85)) && bg=$'\033[30;41m'
   local pad=$(((10 - ${#lbl}) / 2)) txt
   txt=$(printf '%*s%s%*s' "$pad" '' "$lbl" $((10 - pad - ${#lbl})) '')
   printf '%s%s%s%s%s' "$bg" "${txt:0:filled}" $'\033[37;48;5;238m' "${txt:filled}" "$R"
 }
 
+left() { # epoch -> time until it: 42m / 2h14m / 3d4h
+  local s=$(($1 - now))
+  ((s < 0)) && s=0
+  if   ((s >= 86400)); then printf '%dd%dh' $((s/86400)) $(((s%86400)/3600))
+  elif ((s >= 3600));  then printf '%dh%dm' $((s/3600)) $(((s%3600)/60))
+  else printf '%dm' $(((s+59)/60)); fi
+}
+
 heat() { ((  $1 >= 85 )) && printf '%s' "$RED" || { (( $1 >= 60 )) && printf '%s' "$YEL" || printf '%s' "$GRN"; }; }
 
-cols=${COLUMNS:-100}
 sep="${D} · ${R}"
 
 # ---------- row 1 ----------
@@ -128,10 +148,21 @@ l1+="  ${BLU}${dir/#$HOME/$TILDE}${R}"
 hot=$(heat "$pct")
 l2="${hot}${pct}%${R}"
 l2+="${sep}${CYN}$(human "$tin")${R}${D}/$(human "$ctxmax")${R}"
+[[ $big == true ]] && l2+=" ${YEL}›200k${R}" # past 200k: long-context pricing
 
-if ((cols >= 100)); then
-  [[ -n $rl5 ]] && l2+="${sep}${D}5h${R} $(line "${rl5%%.*}")"
-  [[ -n $rl7 ]] && l2+="${sep}${D}7d${R} $(line "${rl7%%.*}")"
+l2+="${sep}${D}5h${R} $(line "${rl5%%.*}")"
+[[ -n $rs5 ]] && ((${rl5%%.*}+0 >= 85)) && l2+=" ${D}↻$(left "${rs5%%.*}")${R}"
+l2+="${sep}${D}7d${R} $(line "${rl7%%.*}")"
+[[ -n $rs7 ]] && ((${rl7%%.*}+0 >= 85)) && l2+=" ${D}↻$(left "${rs7%%.*}")${R}"
+
+# prompt cache: time until it goes cold (next message then re-sends the whole context)
+if [[ -n $cexp ]]; then
+  if [[ $cwarm == true ]] && ((${cexp%%.*} > now)); then
+    cc=$D; ((${cexp%%.*} - now < 300)) && cc=$YEL
+    l2+="${sep}${cc}cache $(left "${cexp%%.*}")${R}"
+  else
+    l2+="${sep}${YEL}cache cold${R}"
+  fi
 fi
 
 printf '%s\n%s\n' "$l1" "$l2"
