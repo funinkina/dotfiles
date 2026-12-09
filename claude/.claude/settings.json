@@ -73,7 +73,6 @@
       }
     ]
   },
-  "enableArtifact": false,
   "workflowKeywordTriggerEnabled": false,
   "statusLine": {
     "type": "command",
@@ -109,12 +108,20 @@
   "awaySummaryEnabled": false,
   "askUserQuestionTimeout": "never",
   "tui": "fullscreen",
+  "timeFormat": "24-hour",
   "theme": "dark",
   "editorMode": "normal",
   "verbose": false,
   "preferredNotifChannel": "ghostty",
   "switchModelsOnFlag": false,
   "remoteControlAtStartup": false,
+  "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,
-  "inputNeededNotifEnabled": true
+  "pluginConfigs": {
+    "ponytail@ponytail": {
+      "options": {
+        "sendNames": false
+      }
+    }
+  }
 }

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Claude Code status line: reads session JSON on stdin, prints two rows.
-# Row 1: model / effort / dir / git / pr / agent
-# Row 2: context bar / tokens / cost / duration / diff / rate limits
+# Row 1: model / effort / dir / pr / agent
+# Row 2: context % / tokens / rate limits
 # Schema: https://code.claude.com/docs/en/statusline
 set -uo pipefail
 export LC_ALL=C
 
 input=$(cat)
+printf '%s\n' "$input" >> /tmp/statusline-inputs.jsonl # TEMP: capture for subagent-view probe
 
 # Field extraction: jq when available, python3 otherwise (python3 is the only
 # hard dependency this script assumes -- a missing jq used to silently fall
@@ -98,19 +99,14 @@ human() { # tokens -> 842 / 56.2k / 200k / 1M
   ((frac == 0)) && printf '%d%s' "$whole" "$unit" || printf '%d.%d%s' "$whole" "$frac" "$unit"
 }
 
-dur() { # ms -> 45s / 12m / 1h5m
-  local s=$(($1/1000))
-  if   ((s >= 3600)); then printf '%dh%dm' $((s/3600)) $(((s%3600)/60))
-  elif ((s >= 60));   then printf '%dm' $((s/60))
-  else printf '%ds' "$s"; fi
-}
-
-bar() { # pct -> 10-cell meter
-  local filled=$(($1/10)) i out=''
+line() { # pct -> 10-cell bar drawn with backgrounds, label centered on top
+  local lbl="$1%" filled=$((($1+5)/10)) bg=$'\033[30;42m'
   ((filled > 10)) && filled=10
-  ((filled < 0))  && filled=0
-  for ((i=0; i<10; i++)); do ((i < filled)) && out+='▓' || out+='░'; done
-  printf '%s' "$out"
+  (($1 >= 60)) && bg=$'\033[30;43m'
+  (($1 >= 85)) && bg=$'\033[30;41m'
+  local pad=$(((10 - ${#lbl}) / 2)) txt
+  txt=$(printf '%*s%s%*s' "$pad" '' "$lbl" $((10 - pad - ${#lbl})) '')
+  printf '%s%s%s%s%s' "$bg" "${txt:0:filled}" $'\033[37;48;5;238m' "${txt:filled}" "$R"
 }
 
 heat() { ((  $1 >= 85 )) && printf '%s' "$RED" || { (( $1 >= 60 )) && printf '%s' "$YEL" || printf '%s' "$GRN"; }; }
@@ -125,40 +121,17 @@ l1="${MAG}${model}${R}"
 TILDE="~"
 l1+="  ${BLU}${dir/#$HOME/$TILDE}${R}"
 
-if git -C "$dir" rev-parse --is-inside-work-tree &>/dev/null; then
-  branch=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null \
-           || git -C "$dir" rev-parse --short HEAD 2>/dev/null)
-  read -r st md un < <(git -C "$dir" status --porcelain=v1 2>/dev/null | awk '
-    /^\?\?/ { u++; next }
-    { x=substr($0,1,1); y=substr($0,2,1)
-      if (x != " " && x != "?") s++
-      if (y != " " && y != "?") m++ }
-    END { printf "%d %d %d", s+0, m+0, u+0 }')
-  [[ -n ${branch:-} ]] && l1+="  ${GRN}⎇ ${branch}${R}"
-  flags=''
-  ((${st:-0} > 0)) && flags+="${GRN}+${st}${R}"
-  ((${md:-0} > 0)) && flags+="${YEL}~${md}${R}"
-  ((${un:-0} > 0)) && flags+="${D}?${un}${R}"
-  [[ -n $flags ]] && l1+=" $flags"
-fi
-
 [[ -n $pr ]]    && l1+="  ${CYN}#${pr}${R}"
 [[ -n $agent ]] && l1+="  ${D}[${agent}]${R}"
 
 # ---------- row 2 ----------
 hot=$(heat "$pct")
-l2="${hot}$(bar "$pct")${R} ${hot}${pct}%${R}"
+l2="${hot}${pct}%${R}"
 l2+="${sep}${CYN}$(human "$tin")${R}${D}/$(human "$ctxmax")${R}"
-l2+="${sep}${D}↑${R}$(human "$tout")"
-l2+="${sep}${YEL}\$$(printf '%.2f' "$cost")${R}"
-l2+="${sep}$(dur "$durms")"
 
-if ((cols >= 90)); then
-  ((added > 0 || removed > 0)) && l2+="${sep}${GRN}+${added}${R}${D}/${R}${RED}-${removed}${R}"
-fi
 if ((cols >= 100)); then
-  [[ -n $rl5 ]] && l2+="${sep}${D}5h${R} ${rl5%%.*}%"
-  [[ -n $rl7 ]] && l2+="${sep}${D}7d${R} ${rl7%%.*}%"
+  [[ -n $rl5 ]] && l2+="${sep}${D}5h${R} $(line "${rl5%%.*}")"
+  [[ -n $rl7 ]] && l2+="${sep}${D}7d${R} $(line "${rl7%%.*}")"
 fi
 
 printf '%s\n%s\n' "$l1" "$l2"
