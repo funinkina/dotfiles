@@ -11,6 +11,9 @@ claude/.claude/*
 !claude/.claude/settings.json
 !claude/.claude/statusline.sh
 !claude/.claude/lamp-signal.py
+!claude/.claude/notify.sh
+!claude/.claude/make-notifier.sh
+!claude/.claude/claude-icon.png
 !claude/.claude/skills/
 claude/.claude/skills/humanizer/
 .DS_Store

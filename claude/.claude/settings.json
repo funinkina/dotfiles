@@ -57,6 +57,11 @@
             "type": "command",
             "command": "~/.claude/lamp-signal.py done",
             "async": true
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/notify.sh",
+            "async": true
           }
         ]
       }
