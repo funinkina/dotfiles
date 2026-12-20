@@ -227,43 +227,20 @@
           "window_drag": true
         },
         {
-          "id": "sidebar-lists",
-          "type": "column",
-          "children": [
-            {
-              "id": "spaces",
-              "type": "block",
-              "content": {
-                "mod": "sheet-side",
-                "props": {
-                  "part": "spaces"
-                }
-              },
-              "size": {
-                "weight": 1
-              },
-              "min": 90
-            },
-            {
-              "id": "agents",
-              "type": "block",
-              "content": {
-                "mod": "sheet-side",
-                "props": {
-                  "part": "agents"
-                }
-              },
-              "size": {
-                "weight": 1
-              },
-              "min": 90
-            }
-          ],
-          "divider": {
-            "width": 1,
-            "color": "border",
-            "hover": "accent",
-            "active": "accent"
+          "id": "spaces",
+          "type": "block",
+          "content": {
+            "mod": "space-agents"
+          }
+        },
+        {
+          "id": "claude-usage",
+          "type": "block",
+          "size": {
+            "px": 128
+          },
+          "content": {
+            "mod": "claude-usage"
           }
         },
         {

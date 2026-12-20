@@ -7,7 +7,6 @@ set -uo pipefail
 export LC_ALL=C
 
 input=$(cat)
-printf '%s\n' "$input" >> /tmp/statusline-inputs.jsonl # TEMP: capture for subagent-view probe
 
 # Field extraction: jq when available, python3 otherwise (python3 is the only
 # hard dependency this script assumes -- a missing jq used to silently fall
@@ -133,6 +132,16 @@ left() { # epoch -> time until it: 42m / 2h14m / 3d4h
 heat() { ((  $1 >= 85 )) && printf '%s' "$RED" || { (( $1 >= 60 )) && printf '%s' "$YEL" || printf '%s' "$GRN"; }; }
 
 sep="${D} · ${R}"
+
+# Save the limits for Herdr's sidebar. Each session only knows them as of its own last reply,
+# so the later reset wins, then the higher use.
+# shortcut: if Anthropic lowers use mid-window, the old figure stays until the reset; store a timestamp if that matters.
+limits=$HOME/.cache/claude-limits
+if [[ -n $rl5$rl7 ]] && mkdir -p "${limits%/*}"; then
+  { printf '5h %s %s\n7d %s %s\n' "$rl5" "$rs5" "$rl7" "$rs7"; cat "$limits" 2>/dev/null || true; } |
+    awk 'NF == 3 && (!($1 in r) || $3 > r[$1] || ($3 == r[$1] && $2 > u[$1])) { u[$1] = $2; r[$1] = $3 }
+      END { for (w in r) print w, u[w], r[w] }' > "$limits.$$" && mv "$limits.$$" "$limits"
+fi
 
 # ---------- row 1 ----------
 l1="${MAG}${model}${R}"

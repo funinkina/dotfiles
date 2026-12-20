@@ -14,7 +14,7 @@ GNOME Shell. They are stowed and kept warm, not in use. See "Inactive desktop" b
 | `tmux`       | `~/.tmux.conf`                                      | Tmux                                              |
 | `git`        | `~/.gitconfig`                                      | Git                                               |
 | `ghostty`    | `~/.config/ghostty/config`                          | Ghostty terminal                                  |
-| `herdr`      | `~/.config/herdr-app/{settings.json,themes/,layouts/,mods/}`, `~/.config/herdr-core/templates/` | Herdr app — fonts, theme, multi-repo Changes panel, Subagents panel, `reviewer` agent (see [Herdr](#herdr)) |
+| `herdr`      | `~/.config/herdr-app/{settings.json,themes/,layouts/,mods/}`, `~/.config/herdr-core/templates/` | Herdr app — fonts, theme, multi-repo Changes panel, Subagents panel, agents nested in spaces, Claude usage, `reviewer` agent (see [Herdr](#herdr)) |
 | `starship`   | `~/.config/starship.toml`                           | Starship prompt                                   |
 | `fastfetch`  | `~/.config/fastfetch/config.jsonc`                  | Fastfetch                                         |
 | `zed`        | `~/.config/zed/settings.json`                       | Zed editor                                        |
@@ -39,7 +39,7 @@ stow --no-folding fish tmux git kitty ghostty herdr starship fastfetch zed vscod
 
 ## Herdr
 
-`layouts/repos.json` is Herdr's `main` layout with three changes:
+`layouts/repos.json` is Herdr's `main` layout with these changes:
 
 **`mods/repo-changes`** replaces the Changes panel. In a folder that isn't a git repo but holds some (`~/Redacto`), the
 panel lists every direct subfolder repo with changes; Commit acts on the open file's repo.
@@ -53,13 +53,21 @@ for dead and listed as stopped. Only a non-Claude `hc` agent opens as a terminal
 subagents from Claude's own undocumented files in `~/.claude`; if a Claude update empties
 the list, look there first.
 
+**`mods/space-agents`** replaces the sidebar's separate Spaces and Agents lists with one:
+each space with its agents indented under it, and an agent's helpers under that.
+
+**`mods/claude-usage`** sits at the bottom of the sidebar: the 5-hour and weekly limits, with a
+line on each bar for how much of the window has passed, and when it resets. `statusline.sh` in
+the `claude` package saves the numbers to `~/.cache/claude-limits`, so they move when any
+Claude session on this machine replies.
+
 `herdr-core/templates/reviewer.md` is a Haiku reviewer: `hc run --bg --name review reviewer "<task>"`.
 
 - Select it once per machine: `herdr-app do layout.switch '{"name":"repos"}'`.
-- `repos`, `repo-changes` and `my-tabs` are clones of Herdr 0.1.21's files, so app updates don't reach them. To go back to
+- `repos`, `repo-changes`, `my-tabs` and `space-agents` are clones of Herdr 0.1.21's files, so app updates don't reach them. To go back to
   the stock layout: `herdr-app do layout.switch '{"name":"main"}'`.
 - After editing a mod: `herdr-app check ~/.config/herdr-app/mods/<mod>`, and
-  `node herdr/.config/herdr-app/mods/<mod>/test.mjs` for `repo-changes` and `subagents`.
+  `node herdr/.config/herdr-app/mods/<mod>/test.mjs` for those that have one.
 - Keep a mod's code in its `main.js`: Herdr won't import a second file through a stow link.
 - Herdr doesn't see edits made through a stow link. To reload after one:
   `touch -h ~/.config/herdr-app/mods/<mod>/main.js`.
