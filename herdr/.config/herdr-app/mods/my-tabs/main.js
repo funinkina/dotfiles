@@ -316,12 +316,12 @@ export default class Tabs extends View {
     const restore = sidebar?.hidden ? 28 : 0;
     const compact = rowWidth - Math.max(11, lightsPadding) - 12 - captions - restore - 28 < 90;
     const left = Math.max(compact ? 4 : 11, lightsPadding);
-    const right = compact ? 4 : 12;
+    const right = compact ? 4 : 8; // ends with the panel under it
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    const panelWidths = 64 + 86 + 122;
-    const iconWidths = enabled.length * 32;
+    const panelWidths = 64 + 86 + 122 + 2 * 2;
+    const iconWidths = enabled.length * 32 + 2 * 2;
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
@@ -438,7 +438,8 @@ export default class Tabs extends View {
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
       .child(div().flex_1())
-      .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
+      // In the middle of the bar, unlike the tabs, which stand on the sheet.
+      .child(h_flex().h_full().flex_none().items_center().gap(2)
         .when(panelIcons, el => el.child(panelButton("subagents", subagents ? `Subagents ${subagents}` : "Subagents", "mods/subagents/subagents.svg")))
         .when(panelIcons, el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
         .when(panelIcons, el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
