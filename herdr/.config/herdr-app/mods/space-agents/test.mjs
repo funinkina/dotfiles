@@ -29,11 +29,11 @@ globalThis.data = {
 const herdr = `
   const none = () => null;
   export const checking = () => true, theme = () => ({ selected: "selected", blocked: "#f00", border: "#000" });
-  export const layout = () => ({ id: "sidebar", size: { px: globalThis.data.width ?? 268 } }), layoutOptions = () => ({}), window = none, shared = none;
+  export const layout = () => ({ id: "sidebar", size: { px: globalThis.data.width ?? 268 } }), layoutOptions = () => ({}), window = none, shared = (key) => globalThis.data.shared?.[key] ?? null, props = () => globalThis.data.props ?? null;
   export const setAgentOrder = (order) => { globalThis.order = order; };
-  const s = () => globalThis.data.spaces, a = () => globalThis.data.agents, k = () => globalThis.data.terminals, z = () => [];
-  export { s as spaces, a as agents, k as terminals, z as machines, z as panes, z as keys };
-  export const home = () => "/home/me", appHome = none, exec = none, focused = none, hc = none, openOverlay = none, notify = (n) => { throw new Error(n.body); }, pickFolder = async () => globalThis.picked, run = (...a) => globalThis.ran.push(a), setShared = none, watchFolder = none;`;
+  const s = () => globalThis.data.spaces, a = () => globalThis.data.agents, k = () => globalThis.data.terminals, z = () => [], p = () => globalThis.data.panes ?? [];
+  export { s as spaces, a as agents, k as terminals, z as machines, p as panes, z as keys };
+  export const home = () => "/home/me", appHome = none, exec = none, focused = none, hc = none, openOverlay = (o) => globalThis.ran.push(["overlay", o.props]), notify = (n) => { throw new Error(n.body); }, pickFolder = async () => globalThis.picked, run = (...a) => globalThis.ran.push(a), setShared = none, watchFolder = none;`;
 const stubs = {
   "gpui-kit": "export class View {} export const div = () => globalThis.el(), svg = div, image = div;",
   "gpui-base": "export const h_flex = () => globalThis.el(), v_flex = h_flex; export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };",
@@ -46,15 +46,19 @@ registerHooks({
 
 const { default: SpaceAgents } = await import("./main.js");
 globalThis.ran = [];
-let clicks;
+let clicks, view;
 const draw = (past = []) => {
-  const view = new SpaceAgents(), rows = [];
+  view = new SpaceAgents();
   view.init(null, {});
   view.past.list = past;
+  return again();
+};
+const again = () => {
+  const rows = [];
   clicks = {};
   const walk = ({ id, on, kids, click }) => {
-    if (/^(space-(?!agents)|agent-t|helper-t|past-|sheet-new-space)/.test(id)) clicks[id] = click;
-    if (/^(space-(?!agents)|agent-t|helper-t|past-)/.test(id)) rows.push(id + (on ? "*" : ""));
+    if (click) clicks[id] = click;
+    if (/^(space-(?!agents|fold|tab)|agent-t|helper-t|shell-|past-)/.test(id)) rows.push(id + (on ? "*" : ""));
     for (const kid of kids) if (kid?.node) walk(kid.node);
   };
   walk(view.render().node);
@@ -74,6 +78,46 @@ assert.equal(draw()[0], "space-a*");
 // The rail lists helpers that are agents on their own.
 globalThis.data.width = 76;
 assert.deepEqual(draw(), ["space-a*", "agent-t2", "agent-t1", "agent-t4", "space-b", "agent-t3", "space-empty"]);
+
+// Folding: one, all but the current, all and back, and the top's button opens the current one again.
+globalThis.data.width = 268;
+const cx = { notify() {}, stop_propagation() {} }, press = (id) => { clicks[id](null, cx); return again(); };
+draw();
+assert.deepEqual(press("space-fold-b"), ["space-a*", "agent-t2", "agent-t1", "helper-t1-t4", "space-b", "space-empty"]);
+assert.ok(press("space-fold-b").includes("agent-t3"));
+assert.deepEqual(press("sheet-only"), ["space-a*", "agent-t2", "agent-t1", "helper-t1-t4", "space-b", "space-empty"]);
+globalThis.data.agents[2].focused = true;
+assert.deepEqual(press("sheet-fold"), ["space-a*", "space-b", "space-empty"]);
+globalThis.data.shared = { "space-agents.locate": 1 };
+assert.deepEqual(again().slice(0, 2), ["space-a", "agent-t2*"]);
+press("sheet-fold");
+assert.equal(press("sheet-fold").length, 7);
+globalThis.data.agents[2].focused = false;
+
+// A terminal without an agent has a row too. Closing a shell is direct; anything running asks first.
+const tab = (id, panes = 1) => ({ id, name: "1", named: false, active: true, panes });
+const pane = (terminal, at, name, shell, more = {}) => ({ pane: `p-${terminal}`, terminal, tab: at, title: name, name: null, cwd: "/b/x", focused: false, program: { name, shell }, ...more });
+globalThis.data.spaces[0].tabs = [tab("t1")];
+globalThis.data.spaces[1].tabs = [tab("one"), tab("two", 2)];
+globalThis.data.panes = [pane("t1", "t1", "Claude Code", false), pane("t7", "one", "fish", true), pane("t8", "two", "node", false), pane("t9", "two", "fish", true), { pane: "m", terminal: null, mod: "x", tab: "two" }];
+assert.deepEqual(draw().slice(4), ["space-b", "agent-t3", "shell-t7", "shell-t8", "shell-t9", "space-empty"]);
+// One started by a shell has a row of its own; an agent's helper and that one's helper are under the agent.
+const before = globalThis.data.terminals;
+globalThis.data.terminals = [["t7", "t3"], ["t8", "t7"], ["t9", "gone"]].map(([address, parent]) => ({ address, parent, state: "live", name: address }));
+assert.deepEqual(draw().filter((id) => id.startsWith("shell-")), ["shell-t9"]);
+globalThis.data.terminals = before;
+draw();
+globalThis.ran = [];
+for (const id of ["end-t7", "end-t9", "end-t8", "space-tab-b"]) press(id);
+assert.deepEqual(globalThis.ran.map(([name, args]) => [name, args.command ?? args]), [["tab.close", { id: "one" }], ["pane.close", { pane: "p-t9" }],
+  ["overlay", { name: "pane.close", args: { pane: "p-t8" } }], ["tab.new", { space: "b", folder: "/b/x" }]]);
+globalThis.data.panes = [];
+
+// The row above the list.
+globalThis.data.props = { part: "top" };
+view = new SpaceAgents(); view.init(null, {}); clicks = {}; again();
+assert.deepEqual(Object.keys(clicks), ["sheet-locate", "sheet-search", "sheet-sidebar-toggle"]);
+globalThis.data.props = null;
 
 // Past sessions: under the space whose folder is nearest, home's own only, and not one that a terminal shows.
 globalThis.data.width = 268;

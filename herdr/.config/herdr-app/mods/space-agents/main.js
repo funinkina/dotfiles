@@ -1,10 +1,10 @@
 // Herdr's sidebar lists (sheet-side) as one: each space with its agents under it, then the past
 // Claude sessions of its folder, to open again. Made from Herdr
-// 0.1.21's sheet-side; its top, footer and menus are still used from there. One file, since an
-// import can't cross a stow link.
+// 0.1.21's sheet-side; its footer and menus are still used from there. With props { part: "top" } it is
+// the row above: the name, and the buttons. One file, since an import can't cross a stow link.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, appHome, checking, exec, focused, hc, home, keys, layout, layoutOptions, machines, notify, openOverlay, panes, pickFolder, run, setAgentOrder, setShared, shared, spaces, terminals, theme, watchFolder, window } from "herdr";
+import { agents, appHome, checking, exec, focused, hc, home, keys, layout, layoutOptions, machines, notify, openOverlay, panes, pickFolder, props, run, setAgentOrder, setShared, shared, spaces, terminals, theme, watchFolder, window } from "herdr";
 
 // ---- the sidebar itself (sidebar.js, menus.js)
 
@@ -42,6 +42,8 @@ function findNode(node, id) {
   }
   return null;
 }
+
+const LOCATE = "space-agents.locate"; // set by the top's button, for the list to show the current space
 
 function toggleSidebar() {
   const root = layout();
@@ -108,7 +110,7 @@ function formatShortcut(keys, mac) {
 }
 
 function icon(name, size) {
-  return svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
+  return svg(name.includes("/") ? `mods/${name}.svg` : `mods/workspace-chrome/${name}.svg`).size(size).flex_none();
 }
 
 // ---- spaces (spaces.js)
@@ -174,7 +176,9 @@ const luminance = hex => {
     .map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
-const letterMark = (name, fill, size, text) => h_flex().size(size).flex_none().rounded(5).bg(fill)
+// Spaces with a logo in place of their letter, by name.
+const LOGOS = { redacto: "mods/space-agents/redacto.svg" };
+const letterMark = (name, fill, size, text) => LOGOS[name.toLowerCase()] ? image(LOGOS[name.toLowerCase()]).size(size).flex_none() : h_flex().size(size).flex_none().rounded(5).bg(fill)
   .items_center().justify_center().text_size(text).font_bold()
   // White on the strong colors; on a custom color, whichever of white or near-black reads better.
   .text_color(/^#[0-9a-f]{6}$/i.test(fill) && !Object.values(STRONG).includes(fill) && luminance(fill) > 0.18 ? "#1b1b1b" : "#ffffff")
@@ -228,11 +232,24 @@ class SpaceList {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
+    try { this.closed = new Set(JSON.parse(localStorage.getItem("spaces.closed") ?? "[]")); } catch { this.closed = new Set(); }
     if (checking()) return;
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, cx => { if (window()?.visible) this.checkNew(cx); });
+  }
+
+  // Folds these spaces, and no others.
+  close(ids) {
+    this.closed = new Set(ids);
+    this.save("spaces.closed", [...this.closed]);
+  }
+
+  toggle(id) {
+    const ids = new Set(this.closed);
+    if (!ids.delete(id)) ids.add(id);
+    this.close(ids);
   }
 
   save(key, value) {
@@ -513,9 +530,9 @@ class SpaceList {
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = r => {
       const fill = markFill(t, colors[r.w.id]);
-      const kids = inside.rows(r.w.id, r.tree);
+      const closed = !collapsed && this.closed.has(r.w.id), kids = closed ? [] : inside.rows(r.w.id, r.tree);
       // One child per space, so activeAt still counts spaces.
-      return v_flex().flex_none().gap(collapsed ? 0 : 1).child(collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp, inside.focused(r.w.id))).children(kids);
+      return v_flex().flex_none().gap(collapsed ? 0 : 1).child(collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp, !closed && inside.focused(r.w.id))).children(kids);
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -627,13 +644,14 @@ class SpaceList {
 
   row({ w, i, g, tree }, t, fill, fromIndex, sp, agentFocused) {
     const on = w.active;
-    const emoji = EMOJI.exec(w.name)?.[0];
-    const letters = lettersOn();
+    const emoji = EMOJI.exec(w.name)?.[0], closed = this.closed.has(w.id);
+    const letters = lettersOn(), stop = (_e, cx) => cx.stop_propagation();
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .px(8)
-      .h(tree ? 28 : 30)
+      .pl(tree ? 20 : 6)
+      .pr(5)
+      .h(28)
       .flex_none()
       .justify_center()
       .rounded(7)
@@ -673,14 +691,24 @@ class SpaceList {
       .on_mouse_down("right", () => this.menu(w))
       .child(
         h_flex()
-          .gap(9)
+          .gap(8)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .child(h_flex().id(`space-fold-${w.id}`).w(12).h(20).flex_none().items_center().justify_center().text_color(t.dim).cursor_pointer()
+            .hover(s => s.text_color(t.foreground)).tooltip(closed ? "Unfold" : "Fold")
+            .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.toggle(w.id); cx.notify(); })
+            .child(icon(closed ? "chevron-right" : "chevron-down", 13)))
+          .when(Boolean(tree), el => el.child(h_flex().w(18).flex_none().justify_center().text_color(t.dim).child(icon("branch", 13))))
           .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
-          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
+          .when(!tree && !letters, el => el.child(h_flex().w(18).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
+          // What its folded agents would have said.
+          .when(closed && ["blocked", "working", "done"].includes(w.status), el => el.child(mark(t, w.status, true)))
+          .child(rowButton(t, `space-tab-${w.id}`, "plus", "New tab here", () => {
+            const { cwd } = spaceLocations([w], panes()).locations[0];
+            run("tab.new", { space: w.id, ...(cwd ? { folder: cwd } : {}) });
+          })),
       );
   }
 
@@ -788,6 +816,21 @@ function appIcon(program, size, t) {
   return program.tint
     ? svg(program.icon).size(size).flex_none().text_color(t.foreground)
     : image(program.icon).size(size).flex_none();
+}
+
+// The button at the end of a row.
+const rowButton = (t, id, glyph, label, action) => h_flex().id(id).size(20).flex_none().items_center().justify_center().rounded(5)
+  .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label)
+  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+  .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(icon(glyph, 13));
+
+// Ends a terminal: the tab it has to itself, or its pane. Asks first unless it is only a shell.
+function end({ pane, tab, program }, name) {
+  const alone = spaces().flatMap(s => s.tabs).find(one => one.id === tab)?.panes === 1;
+  if (program?.shell) return alone ? run("tab.close", { id: tab }) : run("pane.close", { pane });
+  openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 180, props: {
+    title: `Close ${name}?`, detail: "It is still running, and stops.",
+    command: alone ? { name: "tab.close", args: { id: tab, confirmed: true } } : { name: "pane.close", args: { pane } } } });
 }
 
 function mark(t, status, compact = false) {
@@ -956,7 +999,8 @@ class AgentList {
             cx.stop_propagation();
             this.togglePin(a, cx);
           })
-          .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
+          .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13)))
+        .child(rowButton(t, `end-${a.address}`, "file-explorer/trash", "Close", () => end(a, title))))
       .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
       .child(mark(t, a.status));
   }
@@ -1024,7 +1068,7 @@ class AgentList {
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
         const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
         // In line with the space's name; a worktree's starts further in.
-        const indent = tree ? 52 : 32;
+        const indent = tree ? 44 : 30;
         return [this.row(t, a, titles.get(a.address), kids, now, indent, folded, forced),
           ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, indent)))];
       }),
@@ -1042,6 +1086,25 @@ function places(git) {
     return [{ id: s.id, dir: top && within(cwd, top) ? top : cwd }];
   });
 }
+
+// The terminals with no row as an agent or under one: shells, servers, editors.
+function shells() {
+  const known = new Set(agents().map(a => a.address)), all = terminals().filter(k => k.state === "live");
+  // Grows while it is walked, so a helper's helpers count too.
+  for (const address of known) for (const k of all) if (k.parent === address) known.add(k.address);
+  const tabs = new Map(spaces().flatMap(s => s.tabs.map(tab => [tab.id, { tab, space: s }])));
+  return panes().flatMap(p => {
+    const at = p.terminal && !known.has(p.terminal) && tabs.get(p.tab);
+    return at ? [{ ...p, space: at.space.id, shown: p.focused && at.tab.active && at.space.active,
+      label: p.name || (at.tab.named && at.tab.name) || p.program?.name || p.title }] : [];
+  });
+}
+
+const shellRow = (t, p, indent) => h_flex().id(`shell-${p.terminal}`).h(26).pl(indent + 22).pr(5).gap(7).rounded(7).flex_none().items_center()
+  .when(p.shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer().tooltip(p.cwd ?? p.title)
+  .on_click(() => run("pane.focus", { pane: p.pane }))
+  .child(div().flex_1().min_w(0).truncate().text_color(p.shown ? t.foreground : t.muted).child(p.label))
+  .child(rowButton(t, `end-${p.terminal}`, "file-explorer/trash", "Close", () => end(p, p.label)));
 
 // ---- past Claude sessions
 
@@ -1120,6 +1183,9 @@ class PastList {
 
 export default class SpaceAgents extends View {
   init(_props, cx) {
+    this.part = props()?.part;
+    if (this.part === "top") return;
+    this.located = shared(LOCATE);
     const persist = !checking();
     this.spaces = new SpaceList(cx, persist);
     this.agents = new AgentList(cx, persist);
@@ -1133,14 +1199,22 @@ export default class SpaceAgents extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(icon(glyph, 15));
   }
 
-  search(t, mac, width) {
+  top(t, narrow, mac, width) {
+    const toggle = this.button(t, "sheet-sidebar-toggle", "sidebar", narrow ? "Expand sidebar" : sidebarMode() === "hide" ? "Hide sidebar" : "Fold sidebar", toggleSidebar);
+    const lights = mac && !window()?.fullscreen; // the window's buttons, at the left of this row
+    if (narrow) {
+      const rail = h_flex().size_full().justify_center();
+      return lights && window()?.titlebar === "none" ? rail : rail.pt(11).items_center().child(toggle);
+    }
     const hint = formatShortcut(keys().find(k => k.section === "global" && k.action === "app.palette")?.keys, mac);
-    return h_flex().id("sheet-search").h(28).flex_1().min_w(0).items_center().px(9).gap(8).rounded(7)
-      .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.palette"))
-      .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).child("Search or run"))
-      .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size(11).child(hint)));
+    // pt(11): in line with the tab labels.
+    return h_flex().size_full().pt(11).pl(lights ? 84 : 15).pr(8).gap(2).items_center()
+      .child(h_flex().flex_1().min_w(0).gap(8).items_center().when(!lights || width >= 240, el => el
+        .child(image("frame/welcome/herdr.png").size(17).rounded(4).flex_none())
+        .child(div().min_w(0).truncate().text_size(14).font_medium().text_color(t.foreground).child("Herdr"))))
+      .child(this.button(t, "sheet-locate", "space-agents/locate", "Show the current space", () => setShared(LOCATE, Date.now())))
+      .child(this.button(t, "sheet-search", "search", `Search or run${hint ? ` · ${hint}` : ""}`, () => run("app.palette")))
+      .child(toggle);
   }
 
   title(t) {
@@ -1150,7 +1224,7 @@ export default class SpaceAgents extends View {
   }
 
   heading(t, title) {
-    return h_flex().h(30).flex_none().px(8).items_center().justify_between()
+    return h_flex().h(30).flex_none().pl(7).items_center().justify_between()
       .text_size(11.5).font_medium().text_color(t.dim).child(title);
   }
 
@@ -1177,15 +1251,21 @@ export default class SpaceAgents extends View {
     cx.notify();
   }
 
-  spaceList(t, narrow, mac, width) {
-    const searchRow = mac && !narrow && !window()?.fullscreen;
-    const allSpaces = spaces();
+  spaceList(t, narrow) {
+    const allSpaces = spaces(), ids = allSpaces.map(s => s.id), current = allSpaces.find(s => s.active)?.id;
+    if (shared(LOCATE) !== this.located) {
+      this.located = shared(LOCATE);
+      if (this.spaces.closed.has(current)) this.spaces.toggle(current);
+      this.revealed = null;
+    }
+    const others = narrow ? [] : shells(), allClosed = ids.every(id => this.spaces.closed.has(id));
     const inside = this.agents.inside(t, narrow), past = narrow ? new Map() : this.past.bySpace(this.spaces.git);
     const spaceRows = this.spaces.rows(t, narrow, allSpaces, { ...inside,
-      rows: (id, tree) => [...inside.rows(id, tree), ...this.past.rows(t, id, past.get(id) ?? [], tree ? 52 : 32)] });
-    const active = allSpaces.find(s => s.active)?.id;
-    if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.narrow !== narrow) {
-      this.revealed = active;
+      focused: id => inside.focused(id) || others.some(p => p.space === id && p.shown),
+      rows: (id, tree) => [...inside.rows(id, tree), ...others.filter(p => p.space === id).map(p => shellRow(t, p, tree ? 44 : 30)),
+        ...this.past.rows(t, id, past.get(id) ?? [], tree ? 44 : 30)] });
+    if (current !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.narrow !== narrow) {
+      this.revealed = current;
       this.revealedAt = this.spaces.activeAt;
       this.narrow = narrow;
       this.revealSpace();
@@ -1194,11 +1274,14 @@ export default class SpaceAgents extends View {
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
       })
-      .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
       .child(this.heading(t, narrow ? "" : this.title(t)).mt(1).mx(narrow ? 0 : 8)
-        .when(narrow, el => el.justify_center().px(0))
-        .child(this.button(t, "sheet-new-space", "plus", "New space…", (_e, cx) => this.newSpace(cx))))
-      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).gap(narrow ? 0 : 4).px(narrow ? 0 : 8)
+        .when(narrow, el => el.justify_center().pl(0))
+        .child(h_flex().flex_none().gap(2)
+          .when(!narrow, el => el
+            .child(this.button(t, "sheet-only", "space-agents/only", "Fold all but the current space", (_e, cx) => { this.spaces.close(ids.filter(id => id !== current)); cx.notify(); }))
+            .child(this.button(t, "sheet-fold", "space-agents/fold", allClosed ? "Unfold all" : "Fold all", (_e, cx) => { this.spaces.close(allClosed ? [] : ids); cx.notify(); })))
+          .child(this.button(t, "sheet-new-space", "plus", "New space…", (_e, cx) => this.newSpace(cx)))))
+      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).gap(narrow ? 0 : 2).px(narrow ? 0 : 8)
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
           if (this.spaces.activeAt < 0) return;
@@ -1213,7 +1296,9 @@ export default class SpaceAgents extends View {
   }
 
   render() {
-    const width = findNode(layout(), SIDEBAR.id)?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
-    return this.spaceList(theme(), !expanded(width), window()?.platform === "macos", width);
+    const root = layout(), node = findNode(root, SIDEBAR.id), width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
+    if (this.part !== "top") return this.spaceList(theme(), !expanded(width));
+    rememberWidth(root, node);
+    return this.top(theme(), !expanded(width), window()?.platform === "macos", width);
   }
 }

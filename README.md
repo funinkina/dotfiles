@@ -77,8 +77,10 @@ subagents from Claude's own undocumented files in `~/.claude`; if a Claude updat
 the list, look there first.
 
 **`mods/space-agents`** replaces the sidebar's separate Spaces and Agents lists with one:
-each space with its agents indented under it, and an agent's helpers under that. Below them, dimmed,
-are the past Claude sessions of the space's folder (a click runs `claude --resume`): those in a
+each space with its agents indented under it, an agent's helpers under that, then its other terminals.
+A space folds by its arrow, its + makes a tab in it, and the bin closes a terminal (asking first unless
+it is only a shell). It also draws the row above, with the name and the buttons. `LOGOS` in
+`main.js` gives a space a logo instead of its letter, by name. Below them, dimmed, are the past Claude sessions of the space's folder (a click runs `claude --resume`): those in a
 folder with no space of its own go to the nearest one above, and the home folder shows only its
 own. The + asks for a folder, and goes to its space if it has one (`⌘N` is still Herdr's own: a new
 space in the folder you are in). `past.sh` (needs `jq`) reads them from Claude's undocumented files in `~/.claude`.
@@ -92,6 +94,11 @@ Claude session on this machine replies. Fable's comes from Claude's own cache in
 **`mods/pane-header`** is the pane header without its hover buttons, plus, for a Claude session, its context and how long the
 prompt cache stays warm. `statusline.sh` saves them per terminal to `~/.cache/claude-context`; inside
 Herdr it prints only its first row, as the rest is in this header and the sidebar.
+
+**`mods/system-toast`** (chosen by `"toast"` in `repos.json`) sends an agent's alert, when it finishes
+or needs you while you aren't looking at it, to macOS instead of showing it in the app; a click goes
+to the agent. It needs the app `claude/.claude/make-notifier.sh` builds, and without it alerts are
+shown in the app. Herdr's other messages always are.
 
 `herdr-core/templates/reviewer.md` is a Haiku reviewer: `hc run --bg --name review reviewer "<task>"`.
 

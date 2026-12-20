@@ -177,7 +177,7 @@
       "kind": "choice",
       "label": "Space marks",
       "description": "How spaces are marked in the sidebar.",
-      "default": "color",
+      "default": "letter",
       "choices": [
         {
           "value": "color",
@@ -216,7 +216,7 @@
           "id": "sidebar-top",
           "type": "block",
           "content": {
-            "mod": "sheet-side",
+            "mod": "space-agents",
             "props": {
               "part": "top"
             }
@@ -421,6 +421,7 @@
     18
   ],
   "titlebar": "none",
+  "toast": "system-toast",
   "traffic_lights": [
     12,
     16
