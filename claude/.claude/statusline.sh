@@ -138,7 +138,10 @@ sep="${D} · ${R}"
 # shortcut: if Anthropic lowers use mid-window, the old figure stays until the reset; store a timestamp if that matters.
 limits=$HOME/.cache/claude-limits
 if [[ -n $rl5$rl7 ]] && mkdir -p "${limits%/*}"; then
-  { printf '5h %s %s\n7d %s %s\n' "$rl5" "$rs5" "$rl7" "$rs7"; cat "$limits" 2>/dev/null || true; } |
+  # Fable's weekly limit isn't in the status line input, only in Claude's own (undocumented) cache.
+  fable=$(jq -r '.cachedUsageUtilization.utilization.limits[]? | select(.scope.model.display_name == "Fable")
+    | "Fable \(.percent) \(.resets_at[:19] + "Z" | fromdateiso8601)"' "$HOME/.claude.json" 2>/dev/null)
+  { printf '5h %s %s\n7d %s %s\n%s\n' "$rl5" "$rs5" "$rl7" "$rs7" "$fable"; cat "$limits" 2>/dev/null || true; } |
     awk 'NF == 3 && (!($1 in r) || $3 > r[$1] || ($3 == r[$1] && $2 > u[$1])) { u[$1] = $2; r[$1] = $3 }
       END { for (w in r) print w, u[w], r[w] }' > "$limits.$$" && mv "$limits.$$" "$limits"
 fi

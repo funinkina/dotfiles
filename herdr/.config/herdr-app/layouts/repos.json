@@ -237,7 +237,7 @@
           "id": "claude-usage",
           "type": "block",
           "size": {
-            "px": 128
+            "px": 172
           },
           "content": {
             "mod": "claude-usage"
@@ -338,17 +338,7 @@
                           "id": "files",
                           "type": "block",
                           "content": {
-                            "mod": "files",
-                            "props": {
-                              "bare": true
-                            }
-                          }
-                        },
-                        {
-                          "id": "changes",
-                          "type": "block",
-                          "content": {
-                            "mod": "repo-changes",
+                            "mod": "file-explorer",
                             "props": {
                               "bare": true
                             }

@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Files",
+  "cloned_from": {
+    "name": "files",
+    "version": "0.1.16"
+  },
+  "focusable": true
+}

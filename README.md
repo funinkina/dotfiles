@@ -41,9 +41,31 @@ stow --no-folding fish tmux git kitty ghostty herdr starship fastfetch zed vscod
 
 `layouts/repos.json` is Herdr's `main` layout with these changes:
 
-**`mods/repo-changes`** replaces the Changes panel. In a folder that isn't a git repo but holds some (`~/Redacto`), the
-panel lists every direct subfolder repo with changes; Commit acts on the open file's repo.
-Inside a repo it works like the stock panel.
+**`mods/file-explorer`** is the Files panel, one tree in place of Files and Changes:
+[JetBrains IDE icons](https://github.com/fogio-org/vscode-jetbrains-file-icon-theme) (MIT), drag to move, and a right-click menu (rename, duplicate, Trash, copy path). It is
+[Herdr Power Tools' File Explorer](https://github.com/stefanoginella/herdr-powertools/tree/main/packages/file-explorer)
+at `2b4ec19` (Apache-2.0), changed so that a click opens the file in a tab of its own, rows
+show line counts, deleted files stay listed, and closed repos in a folder that isn't one
+(`~/Redacto`) have their dot. Its Search button is out: that needs another of its mods.
+**`mods/repo-changes`** is the tab a file opens in: its diff, or its text if nothing changed.
+
+Edit `src/`, then rebuild `main.js` from the mod's folder:
+
+```sh
+npx esbuild@0.25.0 src/main.js --bundle --format=esm --charset=utf8 --target=es2022 \
+  --external:gpui-kit --external:gpui-base --external:herdr --outfile=main.js
+```
+
+Its keys aren't in this repo (`keys.json` is per machine). Add to `~/.config/herdr-app/keys.json`:
+
+```json
+"global": { "cmd-z": "file-explorer.undo" },
+"mod:file-explorer": {
+  "cmd-alt-c": "file-explorer.copy-path",
+  "cmd-alt-shift-c": "file-explorer.copy-relative-path",
+  "cmd-backspace": "file-explorer.delete"
+}
+```
 
 **`mods/my-tabs`** is the tab bar plus a "Subagents" button, top right, with a count while any
 run. **`mods/subagents`** is the panel it opens, for the Claude session in the focused
@@ -56,10 +78,11 @@ the list, look there first.
 **`mods/space-agents`** replaces the sidebar's separate Spaces and Agents lists with one:
 each space with its agents indented under it, and an agent's helpers under that.
 
-**`mods/claude-usage`** sits at the bottom of the sidebar: the 5-hour and weekly limits, with a
+**`mods/claude-usage`** sits at the bottom of the sidebar: the 5-hour, weekly and Fable limits, with a
 line on each bar for how much of the window has passed, and when it resets. `statusline.sh` in
 the `claude` package saves the numbers to `~/.cache/claude-limits`, so they move when any
-Claude session on this machine replies.
+Claude session on this machine replies. Fable's comes from Claude's own cache in
+`~/.claude.json`, which it refreshes less often.
 
 `herdr-core/templates/reviewer.md` is a Haiku reviewer: `hc run --bg --name review reviewer "<task>"`.
 

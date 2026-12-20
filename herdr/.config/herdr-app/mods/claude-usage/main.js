@@ -1,11 +1,11 @@
-// Claude's 5-hour and weekly limits. ~/.claude/statusline.sh saves them to ~/.cache/claude-limits,
+// Claude's 5-hour and weekly limits, and Fable's own weekly one. ~/.claude/statusline.sh saves them to ~/.cache/claude-limits,
 // so they move whenever any Claude session replies.
-import { View, div } from "gpui-kit";
+import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { home, layout, readTextFile, theme, window } from "herdr";
 
 const FILE = `${home()}/.cache/claude-limits`;
-const HOUR = 3600e3, LENGTH = { "5h": 5 * HOUR, "7d": 7 * 24 * HOUR };
+const HOUR = 3600e3, LENGTH = { "5h": 5 * HOUR, "7d": 7 * 24 * HOUR, Fable: 7 * 24 * HOUR };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function parse(text, now) {
@@ -51,12 +51,12 @@ export default class ClaudeUsage extends View {
     return v_flex().id(`limit-${name}`).gap(3)
       .when(Boolean(resets), (e) => e.tooltip(`${used}% used, ${Math.round(elapsed)}% of the time gone`))
       .child(h_flex().gap(8).items_center()
-        .child(div().w(18).flex_none().text_color(t.muted).child(name))
+        .child(div().w(34).flex_none().text_color(t.muted).child(name))
         .child(div().relative().flex_1().h(6).rounded(3).bg(t.selected)
           .child(div().h_full().w(`${Math.min(100, used ?? 0)}%`).rounded(3).bg(color))
           .when(Boolean(resets), (e) => e.child(div().absolute().top(-3).left(`${elapsed}%`).w(2).h(12).rounded(1).bg(t.foreground))))
         .child(div().w(32).flex_none().text_right().text_color(t.foreground).child(used === null ? "–" : `${used}%`)))
-      .child(h_flex().pl(26).justify_between().text_size(11).text_color(t.dim)
+      .child(h_flex().pl(42).justify_between().text_size(11).text_color(t.dim)
         .child(resets ? `Resets ${clock(resets, now)}` : used === null ? "No data yet" : "Starts with your next message")
         .when(Boolean(resets), (e) => e.child(`${until(left)} left`)));
   }
@@ -64,9 +64,10 @@ export default class ClaudeUsage extends View {
   render() {
     const t = theme(), now = Date.now(), limits = parse(this.text, now);
     if ((width(layout()) ?? 268) < 160) return v_flex().size_full().justify_center().items_center().gap(4).text_size(10.5).text_color(t.dim)
+      .child(image("icons/claude.svg").size(14))
       .children(limits.map((l) => div().id(`limit-${l.name}`).tooltip(l.resets ? `Resets ${clock(l.resets, now)}` : "Claude usage").child(`${l.name} ${l.used ?? "–"}${l.used === null ? "" : "%"}`)));
     return v_flex().size_full().px(16).justify_center().gap(7).text_size(12).border_t(1).border_color(t.border)
-      .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Claude usage"))
+      .child(h_flex().gap(7).items_center().text_size(11.5).font_medium().text_color(t.dim).child(image("icons/claude.svg").size(14)).child("Claude usage"))
       .children(limits.map((l) => this.limit(t, l, now)));
   }
 }
