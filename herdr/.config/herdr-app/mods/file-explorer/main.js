@@ -867,12 +867,17 @@ var folderIcon = (name, dark) => at(find(FOLDERS, name.toLowerCase()) ?? FOLDER,
 
 // ../repo-changes/open.js
 import { spaces, shared as shared2, setShared as setShared2, run as run3, exec as exec4, notify as notify3 } from "herdr";
+
+// ../repo-changes/src/markdown.js
+var isMarkdown = (path) => /\.(md|markdown|mdx)$/i.test(path);
+
+// ../repo-changes/open.js
 var MOD3 = "repo-changes";
 var SHOWN = `${MOD3}.shown`;
 var tabs = (s) => (s?.tabs ?? []).map((t) => t.id);
 var opening = /* @__PURE__ */ new Set();
-async function openFile({ root, path, on = null, range: range2 = null, file = `${root}/${path}` }) {
-  const key2 = range2 && `${range2.from}..${range2.to}`, shown = shared2(SHOWN) ?? {};
+async function openFile({ root, path, on = null, range: range2 = null, changes = false, file = `${root}/${path}` }) {
+  const key2 = range2 ? `${range2.from}..${range2.to}` : changes && isMarkdown(path) ? "changes" : null, shown = shared2(SHOWN) ?? {};
   const open2 = tabs(spaces().find((s) => s.active)).find((tab) => shown[tab]?.path === file && shown[tab].on === on && (shown[tab].range ?? null) === key2);
   if (open2) return run3("tab.select", { id: open2 });
   const id = JSON.stringify([file, on, key2]);
@@ -880,7 +885,7 @@ async function openFile({ root, path, on = null, range: range2 = null, file = `$
   opening.add(id);
   try {
     const name = path.slice(path.lastIndexOf("/") + 1);
-    const r = await exec4("herdr-app", ["do", "tab.new", JSON.stringify({ mod: MOD3, name: range2 ? `${name} @ ${range2.title}` : name, props: { diff: { root, path, on, ...range2 ? { range: range2 } : {} } } })]);
+    const r = await exec4("herdr-app", ["do", "tab.new", JSON.stringify({ mod: MOD3, name: range2 ? `${name} @ ${range2.title}` : name, props: { diff: { root, path, on, ...range2 ? { range: range2 } : {}, ...key2 === "changes" ? { changes } : {} } } })]);
     if (r.code !== 0) throw new Error(r.stderr || r.stdout);
     const live = new Set(spaces().flatMap(tabs));
     setShared2(SHOWN, { ...Object.fromEntries(Object.entries(shared2(SHOWN) ?? {}).filter(([tab]) => live.has(tab))), [JSON.parse(r.stdout).tab]: { path: file, on, range: key2 } });

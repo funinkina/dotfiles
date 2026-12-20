@@ -55,10 +55,13 @@ Editor mods aren't needed; Open History, Open in Editor and Review branch, which
 GitHub or GitLab for PR and CI status through `gh`/`glab` while it is on screen. The sparkle
 button sends the diff to the AI tool named beside it, only when clicked.
 **`mods/repo-changes`** is the tab a file opens in: the whole file, its changed lines marked (only the
-changed parts over 20,000 lines). `open.js`
-there is bundled into both panels: rebuild both after changing it.
+changed parts over 20,000 lines). Markdown opens rendered, with a switch to its changes or source, from
+the Files panel or by Cmd-clicking its path in a terminal (`link.js`, chosen by `"link_handlers"` in
+`repos.json`); the Git Panel opens its changes first. Pictures load through links in
+`~/.config/herdr-app/markdown-pictures`. `open.js` there is bundled into both panels: rebuild all three
+after changing it (here `src/link.js` too, with `--outdir=.`).
 
-Edit `src/` in `file-explorer` or `git-panel`, then rebuild `main.js` from the mod's folder:
+Edit `src/` in `repo-changes`, `file-explorer` or `git-panel`, then rebuild `main.js` from the mod's folder:
 
 ```sh
 npx esbuild@0.25.0 src/main.js --bundle --format=esm --charset=utf8 --target=es2022 \
@@ -108,6 +111,9 @@ shown in the app. Herdr's other messages always are.
 - After editing a mod: `herdr-app check ~/.config/herdr-app/mods/<mod>`, and
   `node herdr/.config/herdr-app/mods/<mod>/test.mjs` for those that have one.
 - Keep a mod's code in its `main.js`: Herdr won't import a second file through a stow link.
+- `repo-changes` is the exception, for its `link.js`: link its whole folder, which stow then leaves alone:
+  `rm -r ~/.config/herdr-app/mods/repo-changes` (only links and generated files) and
+  `ln -s ../../../dotfiles/herdr/.config/herdr-app/mods/repo-changes ~/.config/herdr-app/mods/repo-changes`.
 - Herdr doesn't see edits made through a stow link. To reload after one:
   `touch -h ~/.config/herdr-app/mods/<mod>/main.js`.
 

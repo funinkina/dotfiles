@@ -422,6 +422,7 @@
   ],
   "titlebar": "none",
   "toast": "system-toast",
+  "link_handlers": ["repo-changes"],
   "traffic_lights": [
     12,
     16

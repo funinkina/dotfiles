@@ -1042,7 +1042,7 @@ export default class GitPanel extends View {
       range = { from: c.parents[0] ?? null, to: c.sha, title: short(c.sha) };
     }
     const { root, on } = this;
-    this.spawn(() => openFile({ root, path, on, range }));
+    this.spawn(() => openFile({ root, path, on, range, changes: !range }));
   }
 
   // ---- drawing

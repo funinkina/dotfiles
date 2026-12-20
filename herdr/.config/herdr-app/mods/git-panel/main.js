@@ -1494,12 +1494,17 @@ function layout(commits) {
 
 // ../repo-changes/open.js
 import { spaces as spaces2, shared as shared2, setShared as setShared2, run, exec as exec8, notify } from "herdr";
+
+// ../repo-changes/src/markdown.js
+var isMarkdown = (path) => /\.(md|markdown|mdx)$/i.test(path);
+
+// ../repo-changes/open.js
 var MOD2 = "repo-changes";
 var SHOWN = `${MOD2}.shown`;
 var tabs = (s) => (s?.tabs ?? []).map((t) => t.id);
 var opening = /* @__PURE__ */ new Set();
-async function openFile({ root, path, on = null, range = null, file = `${root}/${path}` }) {
-  const key = range && `${range.from}..${range.to}`, shown = shared2(SHOWN) ?? {};
+async function openFile({ root, path, on = null, range = null, changes = false, file = `${root}/${path}` }) {
+  const key = range ? `${range.from}..${range.to}` : changes && isMarkdown(path) ? "changes" : null, shown = shared2(SHOWN) ?? {};
   const open = tabs(spaces2().find((s) => s.active)).find((tab) => shown[tab]?.path === file && shown[tab].on === on && (shown[tab].range ?? null) === key);
   if (open) return run("tab.select", { id: open });
   const id = JSON.stringify([file, on, key]);
@@ -1507,7 +1512,7 @@ async function openFile({ root, path, on = null, range = null, file = `${root}/$
   opening.add(id);
   try {
     const name = path.slice(path.lastIndexOf("/") + 1);
-    const r = await exec8("herdr-app", ["do", "tab.new", JSON.stringify({ mod: MOD2, name: range ? `${name} @ ${range.title}` : name, props: { diff: { root, path, on, ...range ? { range } : {} } } })]);
+    const r = await exec8("herdr-app", ["do", "tab.new", JSON.stringify({ mod: MOD2, name: range ? `${name} @ ${range.title}` : name, props: { diff: { root, path, on, ...range ? { range } : {}, ...key === "changes" ? { changes } : {} } } })]);
     if (r.code !== 0) throw new Error(r.stderr || r.stdout);
     const live = new Set(spaces2().flatMap(tabs));
     setShared2(SHOWN, { ...Object.fromEntries(Object.entries(shared2(SHOWN) ?? {}).filter(([tab]) => live.has(tab))), [JSON.parse(r.stdout).tab]: { path: file, on, range: key } });
@@ -2603,7 +2608,7 @@ var GitPanel = class extends View {
       range = { from: c.parents[0] ?? null, to: c.sha, title: short2(c.sha) };
     }
     const { root, on } = this;
-    this.spawn(() => openFile({ root, path, on, range }));
+    this.spawn(() => openFile({ root, path, on, range, changes: !range }));
   }
   // ---- drawing
   color(t, n) {
