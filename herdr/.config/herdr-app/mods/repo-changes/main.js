@@ -1,7 +1,7 @@
-// A file in a tab of its own, as its diff or, with no changes, its text. `file-explorer` and
+// A file in a tab of its own: all of it, with its changes marked when it has any. `file-explorer` and
 // `git-panel` open them (open.js), with props { diff: { root, path, on, range? } }.
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { spaces, panes, exec, readTextFile, theme, settings, window, props } from "herdr";
 
 const nameOf = (root) => root.split("/").pop();
@@ -111,21 +111,30 @@ async function changed(root, on, { status, error }) {
   return { files, limited: entries.length > 1000 };
 }
 
-// One file's diff against the last commit, as lines from the first hunk on.
+const MOST = 20000; // lines
+const WHOLE = "--unified=1000000";
+
+// One file's diff against the last commit, as lines from the first hunk on: one hunk with the whole
+// file, or, for a file over MOST lines, a note and then git's usual hunks.
 async function diffOf({ root, path, hasHead, status, fresh, binary }, on, against = hasHead ? ["HEAD"] : []) {
   let lines;
   if (fresh || (!hasHead && status === "A")) {
     const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
     if (text === null) lines = ["Cannot preview this file (binary, too large, or unreadable)"];
     else if (text.includes("\0")) lines = ["Binary file · no text diff"];
-    else lines = [`@@ -0,0 +1,${countLines(text)} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 1500).map(l => `+${l}`)];
+    else lines = [`@@ -0,0 +1,${countLines(text)} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").map(l => `+${l}`)];
   } else {
-    const r = await exec("git", [...READ, "diff", ...against, "--no-ext-diff", "--no-textconv", "--no-color", "--", `:(literal)${path}`], { cwd: root, on });
-    if (r.code !== 0) throw new Error(r.stderr);
-    const all = r.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
-    lines = first < 0 ? [binary ? "Binary file changed" : "No text diff available"] : all.slice(first);
+    const read = async (...options) => {
+      const r = await exec("git", [...READ, "diff", ...options, ...against, "--no-ext-diff", "--no-textconv", "--no-color", "--", `:(literal)${path}`], { cwd: root, on });
+      if (r.code !== 0) throw new Error(r.stderr);
+      const all = r.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
+      return first < 0 ? [binary ? "Binary file changed" : "No text diff available"] : all.slice(first);
+    };
+    lines = await read(WHOLE).catch(() => null); // more than exec can return
+    if (!lines || lines.length > MOST) lines = ["This file is too long to show whole: only its changed parts are here", ...await read()];
   }
-  return lines.slice(0, 1500).map(line => line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line);
+  if (lines.length > MOST) lines = [...lines.slice(0, MOST), "… (cut here: too long)"];
+  return lines.map(line => line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line);
 }
 
 // How a file changed between two commits: its counts, and its diff. `from` null: from git's empty tree.
@@ -141,6 +150,7 @@ const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", 
 export default class FileTab extends View {
   init(_props, cx) {
     this.file = props()?.diff; this.rows = []; this.longest = 0; this.gutterChars = 4;
+    this.scroll = VirtualListScrollHandle.new();
     if (!this.file) return;
     this.refresh(cx);
     if (this.file.range) return; // commits don't change
@@ -186,6 +196,10 @@ export default class FileTab extends View {
 
   setLines(lines) {
     this.rows = diffRows(lines);
+    if (this.rows[0]?.kind === "@") this.rows.shift(); // the whole file's one hunk
+    // Open at the first change, a few lines above it. A later refresh leaves the place alone.
+    const first = this.rows.findIndex(({ kind }) => kind === "+" || kind === "-");
+    if (first >= 0 && !this.placed) { this.placed = true; this.scroll.scroll_to_item(Math.max(0, first - 8)); }
     this.longest = Math.max(0, ...this.rows.map(row => displayColumns(row.text)));
     this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map(row => row.number ?? 0))).length);
   }
@@ -220,7 +234,7 @@ export default class FileTab extends View {
         : div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(Math.max(300, (this.longest + 1) * charWidth(size) + this.gutter(size) + 44)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
-            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
+            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full().track_scroll(this.scroll))))
         .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0()));
   }
 }

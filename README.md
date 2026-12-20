@@ -54,7 +54,8 @@ at `2b4ec19` (Apache-2.0), changed so that files open in the same tabs, so its G
 Editor mods aren't needed; Open History, Open in Editor and Review branch, which are, are out. It asks
 GitHub or GitLab for PR and CI status through `gh`/`glab` while it is on screen. The sparkle
 button sends the diff to the AI tool named beside it, only when clicked.
-**`mods/repo-changes`** is the tab a file opens in: its diff, or its text if nothing changed. `open.js`
+**`mods/repo-changes`** is the tab a file opens in: the whole file, its changed lines marked (only the
+changed parts over 20,000 lines). `open.js`
 there is bundled into both panels: rebuild both after changing it.
 
 Edit `src/` in `file-explorer` or `git-panel`, then rebuild `main.js` from the mod's folder:
