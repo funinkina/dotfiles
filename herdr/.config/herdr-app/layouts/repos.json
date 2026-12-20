@@ -345,6 +345,13 @@
                           }
                         },
                         {
+                          "id": "changes",
+                          "type": "block",
+                          "content": {
+                            "mod": "git-panel"
+                          }
+                        },
+                        {
                           "id": "subagents",
                           "type": "block",
                           "content": {

@@ -41,31 +41,31 @@ stow --no-folding fish tmux git kitty ghostty herdr starship fastfetch zed vscod
 
 `layouts/repos.json` is Herdr's `main` layout with these changes:
 
-**`mods/file-explorer`** is the Files panel, one tree in place of Files and Changes:
+**`mods/file-explorer`** is the Files panel, the whole tree:
 [JetBrains IDE icons](https://github.com/fogio-org/vscode-jetbrains-file-icon-theme) (MIT), drag to move, and a right-click menu (rename, duplicate, Trash, copy path). It is
 [Herdr Power Tools' File Explorer](https://github.com/stefanoginella/herdr-powertools/tree/main/packages/file-explorer)
 at `2b4ec19` (Apache-2.0), changed so that a click opens the file in a tab of its own, rows
 show line counts, deleted files stay listed, and closed repos in a folder that isn't one
 (`~/Redacto`) have their dot. Its Search button is out: that needs another of its mods.
-**`mods/repo-changes`** is the tab a file opens in: its diff, or its text if nothing changed.
+**`mods/git-panel`** is the Changes panel: commit graph on top, changed files below (stage, commit,
+discard to a stash), branches and stashes under Refs, and a repo picker for a folder of repos. It is
+[Herdr Power Tools' Git Panel](https://github.com/stefanoginella/herdr-powertools/tree/main/packages/git-panel)
+at `2b4ec19` (Apache-2.0), changed so that files open in the same tabs, so its Git Diff and File
+Editor mods aren't needed; Open History, Open in Editor and Review branch, which are, are out. It asks
+GitHub or GitLab for PR and CI status through `gh`/`glab` while it is on screen. The sparkle
+button sends the diff to the AI tool named beside it, only when clicked.
+**`mods/repo-changes`** is the tab a file opens in: its diff, or its text if nothing changed. `open.js`
+there is bundled into both panels: rebuild both after changing it.
 
-Edit `src/`, then rebuild `main.js` from the mod's folder:
+Edit `src/` in `file-explorer` or `git-panel`, then rebuild `main.js` from the mod's folder:
 
 ```sh
 npx esbuild@0.25.0 src/main.js --bundle --format=esm --charset=utf8 --target=es2022 \
   --external:gpui-kit --external:gpui-base --external:herdr --outfile=main.js
 ```
 
-Its keys aren't in this repo (`keys.json` is per machine). Add to `~/.config/herdr-app/keys.json`:
-
-```json
-"global": { "cmd-z": "file-explorer.undo" },
-"mod:file-explorer": {
-  "cmd-alt-c": "file-explorer.copy-path",
-  "cmd-alt-shift-c": "file-explorer.copy-relative-path",
-  "cmd-backspace": "file-explorer.delete"
-}
-```
+`keys.json` holds all of Herdr's shortcuts, the Files panel's included, written for a Mac: on Linux,
+check `cmd-` there before stowing.
 
 **`mods/my-tabs`** is the tab bar plus a "Subagents" button, top right, with a count while any
 run. **`mods/subagents`** is the panel it opens, for the Claude session in the focused

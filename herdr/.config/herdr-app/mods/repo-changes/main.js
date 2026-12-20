@@ -1,5 +1,5 @@
-// A file in a tab of its own, as its diff or, with no changes, its text. `file-explorer` opens
-// them, with props { diff: { root, path, on } }.
+// A file in a tab of its own, as its diff or, with no changes, its text. `file-explorer` and
+// `git-panel` open them (open.js), with props { diff: { root, path, on, range? } }.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, exec, readTextFile, theme, settings, window, props } from "herdr";
@@ -112,7 +112,7 @@ async function changed(root, on, { status, error }) {
 }
 
 // One file's diff against the last commit, as lines from the first hunk on.
-async function diffOf({ root, path, hasHead, status, fresh, binary }, on) {
+async function diffOf({ root, path, hasHead, status, fresh, binary }, on, against = hasHead ? ["HEAD"] : []) {
   let lines;
   if (fresh || (!hasHead && status === "A")) {
     const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
@@ -120,12 +120,20 @@ async function diffOf({ root, path, hasHead, status, fresh, binary }, on) {
     else if (text.includes("\0")) lines = ["Binary file · no text diff"];
     else lines = [`@@ -0,0 +1,${countLines(text)} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 1500).map(l => `+${l}`)];
   } else {
-    const r = await exec("git", [...READ, "diff", ...(hasHead ? ["HEAD"] : []), "--no-ext-diff", "--no-textconv", "--no-color", "--", path], { cwd: root, on });
+    const r = await exec("git", [...READ, "diff", ...against, "--no-ext-diff", "--no-textconv", "--no-color", "--", `:(literal)${path}`], { cwd: root, on });
     if (r.code !== 0) throw new Error(r.stderr);
     const all = r.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
     lines = first < 0 ? [binary ? "Binary file changed" : "No text diff available"] : all.slice(first);
   }
   return lines.slice(0, 1500).map(line => line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line);
+}
+
+// How a file changed between two commits: its counts, and its diff. `from` null: from git's empty tree.
+async function between({ root, path, on, range: { from, to } }) {
+  const git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
+  const against = [from ?? (await git(["hash-object", "-t", "tree", "/dev/null"])).stdout.trim(), to];
+  const [add, del] = (await git(["diff", "--numstat", "--no-renames", ...against, "--", `:(literal)${path}`])).stdout.split("\t");
+  return { found: { add: Number(add) || 0, del: Number(del) || 0 }, lines: await diffOf({ root, path, binary: add === "-" }, on, against) };
 }
 
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
@@ -135,6 +143,7 @@ export default class FileTab extends View {
     this.file = props()?.diff; this.rows = []; this.longest = 0; this.gutterChars = 4;
     if (!this.file) return;
     this.refresh(cx);
+    if (this.file.range) return; // commits don't change
     cx.timer.every(3000, cx => { if (window()?.active !== false && this.shown()) this.refresh(cx); });
   }
 
@@ -148,13 +157,16 @@ export default class FileTab extends View {
     if (this.loading) return;
     this.loading = true;
     cx.spawn(async cx => {
-      const { root, path, on } = this.file;
+      const { root, path, on, range } = this.file;
       let lines = [], code = null, found = null;
       try {
-        const status = await exec("git", [...READ, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", `:(literal)${path}`], { cwd: root, on });
-        if (status.code === 0) found = (await changed(root, on, { status })).files.find(f => f.path === path) ?? null;
-        if (found) lines = await diffOf(found, on);
+        if (range) ({ found, lines } = await between(this.file));
         else {
+          const status = await exec("git", [...READ, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", `:(literal)${path}`], { cwd: root, on });
+          if (status.code === 0) found = (await changed(root, on, { status })).files.find(f => f.path === path) ?? null;
+          if (found) lines = await diffOf(found, on);
+        }
+        if (!found) {
           code = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
           if (code === null || code.includes("\0")) { code = null; lines = ["Cannot preview this file (binary, too large, or unreadable)"]; }
           else if (code.length > 400000) code = code.slice(0, 400000) + "\n… (file truncated)";
@@ -199,10 +211,10 @@ export default class FileTab extends View {
 
   render() {
     if (!this.file) return div();
-    const t = theme(), size = settings().font_size, { root, path } = this.file, f = this.found;
+    const t = theme(), size = settings().font_size, { root, path, range } = this.file, f = this.found;
     return v_flex().id("diff").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13)
       .child(h_flex().h(34).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border).text_size(12.5)
-        .child(div().flex_none().text_color(t.dim).child(nameOf(root))).child(div().flex_1().min_w(0).truncate().child(path))
+        .child(div().flex_none().text_color(t.dim).child(range ? `${nameOf(root)} @ ${range.title}` : nameOf(root))).child(div().flex_1().min_w(0).truncate().child(path))
         .when(f?.add > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${f.add}`))).when(f?.del > 0, (e) => e.child(div().text_color(t.ansi1).child(`−${f.del}`))))
       .child(this.code ? Editor.new(this.code).font_family(settings().font_family).text_size(size).flex_1().min_h(0)
         : div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)

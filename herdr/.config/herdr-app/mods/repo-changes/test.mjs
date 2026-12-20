@@ -34,8 +34,8 @@ try {
   assert.deepEqual(tokens('f("//x") // y', "a.ts"), [["f", "ansi4"], ["(", null], ['"//x"', "ansi2"], [") ", null], ["// y", "muted"]]);
   assert.deepEqual(tokens('"k": "#v"', "a.yaml"), [['"k"', "ansi4"], [": ", null], ['"#v"', "ansi2"]]);
 
-  const open = async (path, root = top) => {
-    fake.file = { root, path, on: null };
+  const open = async (path, root = top, range) => {
+    fake.file = { root, path, on: null, range };
     const tab = new FileTab(); let work;
     tab.init({}, { notify() {}, timer: { every() {} }, spawn(run) { work = run(this); } }); await work;
     return tab.code?.text ?? tab.rows.map((r) => r.kind + r.text);
@@ -49,6 +49,12 @@ try {
   assert.deepEqual((await open("gone")).slice(1), ["-one"]);
   assert.equal(await open("same"), "one\n"); // no changes: its text
   assert.match((await open("bin"))[0], /Binary file/);
+  // Between two commits: what is uncommitted doesn't show.
+  const head = () => git("rev-parse", "HEAD").toString().trim(), first = head();
+  assert.deepEqual((await open("same", top, { from: null, to: first })).slice(1), ["+one"]);
+  git("add", "edited"); git("commit", "-qm", "second"); writeFileSync(join(top, "edited"), "later\n");
+  assert.deepEqual((await open("edited", top, { from: first, to: head() })).slice(1), ["-one", "+ONE"]);
+  git("checkout", "-q", "--", "edited");
   rmSync(join(top, ".git"), { recursive: true });
   assert.equal(await open("edited"), "ONE\n"); // outside a repo too
   console.log("ok");

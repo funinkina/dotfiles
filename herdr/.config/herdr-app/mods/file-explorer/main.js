@@ -1,7 +1,7 @@
 // src/main.js
 import { View, div as div4, svg as svg2, image } from "gpui-kit";
 import { v_flex as v_flex4, h_flex as h_flex4, ScrollHandle as ScrollHandle2 } from "gpui-base";
-import { spaces, panes as panes2, focused as focused2, exec as exec4, watchFolder, pickFiles, theme as theme4, settings as settings3, window as window6, props as props4, layout, openOverlay as openOverlay3, notify as notify3, nextCommand, keys, checking, run as run3, shared as shared2, setShared as setShared2 } from "herdr";
+import { spaces as spaces2, panes as panes2, focused as focused2, exec as exec5, watchFolder, pickFiles, theme as theme4, settings as settings3, window as window6, props as props4, layout, openOverlay as openOverlay3, notify as notify4, nextCommand, keys, checking, run as run4, shared as shared3, setShared as setShared3 } from "herdr";
 
 // src/menu.js
 import { div as div2, svg } from "gpui-kit";
@@ -663,7 +663,7 @@ var ICON = {
 };
 function rows(m, apps, diffInstalled, localCopy) {
   const out = [];
-  const opening = (target) => choices(apps, target).map(({ id, label }) => ({
+  const opening2 = (target) => choices(apps, target).map(({ id, label }) => ({
     label,
     icon: isReveal(id) ? "reveal" : "open",
     act: () => request({ op: "open", app: id, repo: m.repo, on: m.on, ...target })
@@ -696,7 +696,7 @@ function rows(m, apps, diffInstalled, localCopy) {
   }
   if (m.path) {
     const name = base(m.path), abs = under(m.root, m.path);
-    const actions = opening({ path: abs, dir: m.dir });
+    const actions = opening2({ path: abs, dir: m.dir });
     if (!m.dir && m.tab && m.history && diffInstalled) actions.unshift({
       label: "Open History",
       icon: "history",
@@ -726,7 +726,7 @@ function rows(m, apps, diffInstalled, localCopy) {
       );
     }
   }
-  const project = m.project ? opening({ path: m.project, dir: true }) : [];
+  const project = m.project ? opening2({ path: m.project, dir: true }) : [];
   if (project.length) out.push({ section: `Project · ${base(m.project)}`, rule: Boolean(m.path) }, ...project);
   if (!m.path && m.root) {
     out.push({ section: base(m.root), rule: out.length > 0 }, ...create(""));
@@ -865,8 +865,34 @@ function fileIcon(name, dark) {
 }
 var folderIcon = (name, dark) => at(find(FOLDERS, name.toLowerCase()) ?? FOLDER, dark);
 
+// ../repo-changes/open.js
+import { spaces, shared as shared2, setShared as setShared2, run as run3, exec as exec4, notify as notify3 } from "herdr";
+var MOD3 = "repo-changes";
+var SHOWN = `${MOD3}.shown`;
+var tabs = (s) => (s?.tabs ?? []).map((t) => t.id);
+var opening = /* @__PURE__ */ new Set();
+async function openFile({ root, path, on = null, range: range2 = null, file = `${root}/${path}` }) {
+  const key2 = range2 && `${range2.from}..${range2.to}`, shown = shared2(SHOWN) ?? {};
+  const open2 = tabs(spaces().find((s) => s.active)).find((tab) => shown[tab]?.path === file && shown[tab].on === on && (shown[tab].range ?? null) === key2);
+  if (open2) return run3("tab.select", { id: open2 });
+  const id = JSON.stringify([file, on, key2]);
+  if (opening.has(id)) return;
+  opening.add(id);
+  try {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const r = await exec4("herdr-app", ["do", "tab.new", JSON.stringify({ mod: MOD3, name: range2 ? `${name} @ ${range2.title}` : name, props: { diff: { root, path, on, ...range2 ? { range: range2 } : {} } } })]);
+    if (r.code !== 0) throw new Error(r.stderr || r.stdout);
+    const live = new Set(spaces().flatMap(tabs));
+    setShared2(SHOWN, { ...Object.fromEntries(Object.entries(shared2(SHOWN) ?? {}).filter(([tab]) => live.has(tab))), [JSON.parse(r.stdout).tab]: { path: file, on, range: key2 } });
+  } catch (e) {
+    notify3({ title: "Couldn't open it", body: String(e?.message ?? e), level: "error" });
+  } finally {
+    opening.delete(id);
+  }
+}
+
 // src/main.js
-var MOD3 = "file-explorer";
+var MOD4 = "file-explorer";
 var EDITOR = "repo-changes";
 var CLEAR = "#00000000";
 var DRAG_FROM = 2;
@@ -876,7 +902,7 @@ var UNDO_FOR = 5 * 6e4;
 var NONE = /* @__PURE__ */ new Set();
 async function doubleClickMs(platform) {
   if (platform === "linux") return 400;
-  const result = await (platform === "macos" ? exec4("/usr/bin/osascript", ["-l", "JavaScript", "-e", 'ObjC.import("AppKit"); Math.ceil($.NSEvent.doubleClickInterval * 1000)'], { timeout: 2e3 }) : exec4("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::DoubleClickTime"], { timeout: 2e3 })).catch(() => null);
+  const result = await (platform === "macos" ? exec5("/usr/bin/osascript", ["-l", "JavaScript", "-e", 'ObjC.import("AppKit"); Math.ceil($.NSEvent.doubleClickInterval * 1000)'], { timeout: 2e3 }) : exec5("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::DoubleClickTime"], { timeout: 2e3 })).catch(() => null);
   const ms = Number(result?.stdout);
   return result?.code === 0 && Number.isFinite(ms) && ms > 0 ? ms : 1e3;
 }
@@ -884,7 +910,7 @@ function inSheet() {
   const walk = (node, inside) => {
     if (!node || typeof node !== "object") return null;
     const here = inside || node.id === "sheet";
-    if (node.content?.mod === MOD3) return here;
+    if (node.content?.mod === MOD4) return here;
     for (const child of node.children ?? []) {
       const found2 = walk(child, here);
       if (found2 !== null) return found2;
@@ -922,14 +948,14 @@ function keyOf(action) {
   const bound = keys().find((k) => k.action === action && !k.keys.includes(" "));
   return bound ? formatShortcut(bound.keys, window6()?.platform === "macos") : null;
 }
-var undoKey = () => keyOf(`${MOD3}.undo`);
+var undoKey = () => keyOf(`${MOD4}.undo`);
 var held = /* @__PURE__ */ new Map();
 function terminalFolder(space, tab) {
-  const all = panes2().filter((p) => p.terminal && p.cwd), tabs = new Set((space?.tabs ?? []).map((t) => t.id));
-  return (all.find((p) => p.tab === tab) ?? all.find((p) => tabs.has(p.tab)))?.cwd ?? null;
+  const all = panes2().filter((p) => p.terminal && p.cwd), tabs2 = new Set((space?.tabs ?? []).map((t) => t.id));
+  return (all.find((p) => p.tab === tab) ?? all.find((p) => tabs2.has(p.tab)))?.cwd ?? null;
 }
 function location() {
-  const space = spaces().find((s) => s.active), f = focused2();
+  const space = spaces2().find((s) => s.active), f = focused2();
   const pane = f?.pane ? panes2().find((p) => p.pane === f.pane) : null;
   const before = pane?.mod && (held.get(pane.tab) ?? held.get(space?.id));
   if (before) return before;
@@ -950,7 +976,7 @@ async function directory(path, on) {
           @{ name=$_.Name; dir=$dir; gitMarker=($dir -and (Test-Path -LiteralPath (Join-Path $_.FullName '.git'))) }
         }) | ConvertTo-Json -Compress
       } '${path.replace(/['‘’‚‛]/g, "$&$&")}'`;
-    const r2 = await exec4("powershell", ["-NoProfile", "-Command", script2], { on });
+    const r2 = await exec5("powershell", ["-NoProfile", "-Command", script2], { on });
     if (r2.code !== 0) throw new Error(r2.stderr || "Cannot list this folder");
     const result = JSON.parse(r2.stdout || "[]");
     return Array.isArray(result) ? result : [result];
@@ -985,7 +1011,7 @@ async function directory(path, on) {
 async function gitRoot(cwd, on, atRoot = false) {
   const args = ["rev-parse", "--show-toplevel"];
   if (atRoot) args.push("--show-prefix");
-  const r = await exec4("git", args, { cwd, on }).catch(() => null);
+  const r = await exec5("git", args, { cwd, on }).catch(() => null);
   if (r?.code !== 0) return null;
   const end = atRoot ? /\r?\n\r?\n$/ : /\r?\n$/;
   return end.test(r.stdout) ? r.stdout.replace(end, "") : null;
@@ -1008,7 +1034,7 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
         if (!allowInactive && window6()?.active === false) return;
         next.started = Date.now();
         try {
-          next.status = await exec4("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching"], { cwd: root, on });
+          next.status = await exec5("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching"], { cwd: root, on });
         } catch (error) {
           next.error = error;
         } finally {
@@ -1032,7 +1058,7 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
 async function lineCounts(root, on, status) {
   const entries = status?.code === 0 ? status.stdout.split("\0").filter((e) => e && !e.startsWith("!!")) : [], lines = /* @__PURE__ */ new Map();
   if (entries.some((e) => !e.startsWith("??"))) {
-    const diff = (against) => exec4("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "diff", against, "--numstat", "-z", "--no-renames"], { cwd: root, on });
+    const diff = (against) => exec5("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "diff", against, "--numstat", "-z", "--no-renames"], { cwd: root, on });
     let r = await diff("HEAD");
     if (r.code !== 0) r = await diff("--cached");
     for (const entry of r.stdout.split("\0")) {
@@ -1098,7 +1124,7 @@ var Files = class extends View {
     this.refresh(cx);
     if (checking()) return;
     cx.timer.every(500, (cx2) => {
-      const requested = !p?.overlay && shared2("file-explorer.folder")?.request;
+      const requested = !p?.overlay && shared3("file-explorer.folder")?.request;
       if (requested && key() !== this.context?.key) this.refresh(cx2);
       else this.refreshIfDue(cx2);
       if (requested) this.publishFolder();
@@ -1327,7 +1353,7 @@ var Files = class extends View {
       // Several selected: all of them (Copy Path), and the outermost (the Trash, Copy).
       ...entry?.paths ? { paths: entry.paths, selection: entry.selection } : {}
     };
-    if (any(m)) openOverlay3({ mod: MOD3, kind: "popup", width: 236, height: 620, props: { menu: m } });
+    if (any(m)) openOverlay3({ mod: MOD4, kind: "popup", width: 236, height: 620, props: { menu: m } });
   }
   // Runs what the menu, a dialog, a drop or a key asked for (ops.js), then shows what became of
   // it. A request for several items (several moves, several to the Trash, a batch to take back)
@@ -1335,7 +1361,7 @@ var Files = class extends View {
   act(r, cx) {
     if (r.op === "add" || r.op === "paste" || r.op === "pick") return this.bring(r, cx);
     const quiet = r.op === "open" || r.op === "clip";
-    if (!quiet && this.changing) return notify3({ title: "Still busy", body: "Wait for the last change in Files to finish" });
+    if (!quiet && this.changing) return notify4({ title: "Still busy", body: "Wait for the last change in Files to finish" });
     const before = this.last, turn = quiet ? this.turn : ++this.turn;
     if (!quiet) {
       this.last = null;
@@ -1371,11 +1397,11 @@ var Files = class extends View {
     }
     if (missed.length) {
       const { step, result } = missed[0];
-      if (list.length === 1) notify3({ title: result.title ?? failed(step), body: result.error, level: "error" });
-      else notify3({ title: failedMany(step, missed.length, list.length), body: `“${base(step.from ?? step.to ?? "")}”: ${result.error}`, level: "error" });
+      if (list.length === 1) notify4({ title: result.title ?? failed(step), body: result.error, level: "error" });
+      else notify4({ title: failedMany(step, missed.length, list.length), body: `“${base(step.from ?? step.to ?? "")}”: ${result.error}`, level: "error" });
     }
     if (quiet) {
-      if (done.length && r.op === "clip") notify3(r.paths?.length > 1 ? { title: `Copied ${r.paths.length} items`, body: `Paste them in ${filesApp()}, or in a folder here` } : { title: `Copied “${base(r.from ?? r.paths?.[0] ?? "")}”`, body: `Paste it in ${filesApp()}, or in a folder here` });
+      if (done.length && r.op === "clip") notify4(r.paths?.length > 1 ? { title: `Copied ${r.paths.length} items`, body: `Paste them in ${filesApp()}, or in a folder here` } : { title: `Copied “${base(r.from ?? r.paths?.[0] ?? "")}”`, body: `Paste it in ${filesApp()}, or in a folder here` });
       return cx.notify();
     }
     if (turn === this.turn) {
@@ -1401,14 +1427,14 @@ var Files = class extends View {
     const where = parent(r.to ?? "") || base(r.root), name = base(r.to ?? "");
     if (r.op === "trash") {
       const trash = trashName();
-      if (n === 1) notify3({ title: `Moved “${base(r.from)}” to the ${trash}`, body: body() });
-      else notify3({ title: `Moved ${n} items to the ${trash}`, body: body(names(done.map((d) => d.from))) });
-    } else if (r.op === "delete") notify3(r.paths.length === 1 ? { title: `Deleted “${base(r.paths[0])}”`, body: "For good: there is no Trash here" } : { title: `Deleted ${r.paths.length} items`, body: `${names(r.paths)}, for good: there is no Trash here` });
-    else if (r.dropped) notify3(n === 1 ? { title: `Moved “${name}”`, body: body(`to ${where}`) } : { title: `Moved ${n} items`, body: body(`to ${where}`) });
-    else if (r.op === "restore") notify3(n === 1 ? { title: `Put “${name}” back`, body: `in ${where}` } : { title: `Put ${n} items back`, body: names(done.map((d) => d.to)) });
-    else if (r.undo && n > 1) notify3({ title: `Moved ${n} items back`, body: names(done.map((d) => d.to)) });
-    else if (r.undo && parent(r.from) === parent(r.to)) notify3({ title: `Renamed “${base(r.from)}” back`, body: `to “${name}”` });
-    else if (r.undo) notify3({ title: `Moved “${name}” back`, body: `to ${where}` });
+      if (n === 1) notify4({ title: `Moved “${base(r.from)}” to the ${trash}`, body: body() });
+      else notify4({ title: `Moved ${n} items to the ${trash}`, body: body(names(done.map((d) => d.from))) });
+    } else if (r.op === "delete") notify4(r.paths.length === 1 ? { title: `Deleted “${base(r.paths[0])}”`, body: "For good: there is no Trash here" } : { title: `Deleted ${r.paths.length} items`, body: `${names(r.paths)}, for good: there is no Trash here` });
+    else if (r.dropped) notify4(n === 1 ? { title: `Moved “${name}”`, body: body(`to ${where}`) } : { title: `Moved ${n} items`, body: body(`to ${where}`) });
+    else if (r.op === "restore") notify4(n === 1 ? { title: `Put “${name}” back`, body: `in ${where}` } : { title: `Put ${n} items back`, body: names(done.map((d) => d.to)) });
+    else if (r.undo && n > 1) notify4({ title: `Moved ${n} items back`, body: names(done.map((d) => d.to)) });
+    else if (r.undo && parent(r.from) === parent(r.to)) notify4({ title: `Renamed “${base(r.from)}” back`, body: `to “${name}”` });
+    else if (r.undo) notify4({ title: `Moved “${name}” back`, body: `to ${where}` });
   }
   // Copies files from elsewhere on this computer into the folder `r.to`: the ones dropped from
   // Finder or File Explorer (`r.sources`), the ones on the clipboard ("paste"), or the ones picked
@@ -1418,8 +1444,8 @@ var Files = class extends View {
       let sources = r.sources ?? [];
       if (r.op === "paste") {
         const got = await clipboardFiles();
-        if (got.error) return notify3({ title: "Couldn't paste", body: got.error, level: "error" });
-        if (!got.paths.length) return notify3({ title: "Nothing to paste", body: `The clipboard holds no files: copy some in ${filesApp()} first` });
+        if (got.error) return notify4({ title: "Couldn't paste", body: got.error, level: "error" });
+        if (!got.paths.length) return notify4({ title: "Nothing to paste", body: `The clipboard holds no files: copy some in ${filesApp()} first` });
         sources = got.paths;
       }
       if (r.op === "pick") {
@@ -1428,7 +1454,7 @@ var Files = class extends View {
         try {
           got = await pickFiles({ prompt: "Add", multiple: true });
         } catch (e) {
-          return notify3({ title: "Couldn't add files", body: String(e?.message ?? e), level: "error" });
+          return notify4({ title: "Couldn't add files", body: String(e?.message ?? e), level: "error" });
         }
         if (!got?.length) return;
         sources = got;
@@ -1443,9 +1469,9 @@ var Files = class extends View {
       }
       if (made.length) {
         if (r.to && r.root === this.root && (r.on ?? null) === (this.on ?? null)) this.folders.add(r.to);
-        notify3({ title: made.length === 1 ? `Copied “${made[0]}”` : `Copied ${made.length} items`, body: `to ${r.to || base(r.root)}` });
+        notify4({ title: made.length === 1 ? `Copied “${made[0]}”` : `Copied ${made.length} items`, body: `to ${r.to || base(r.root)}` });
       } else if (turn === this.turn) this.last = before;
-      if (missed.length) notify3({ title: missed.length === 1 ? `Couldn't copy “${missed[0].name}”` : `Couldn't copy ${missed.length} items`, body: missed[0].error, level: "error" });
+      if (missed.length) notify4({ title: missed.length === 1 ? `Couldn't copy “${missed[0].name}”` : `Couldn't copy ${missed.length} items`, body: missed[0].error, level: "error" });
       this.refresh(cx2, true);
       cx2.notify();
     });
@@ -1485,7 +1511,7 @@ var Files = class extends View {
   }
   // Takes back the last move, rename or Trash, once.
   undo(cx) {
-    if (this.changing) return notify3({ title: "Still busy", body: "Wait for the last change in Files to finish" });
+    if (this.changing) return notify4({ title: "Still busy", body: "Wait for the last change in Files to finish" });
     const r = this.last;
     this.last = null;
     if (r && Date.now() - this.lastAt < UNDO_FOR) this.act(r, cx);
@@ -1612,7 +1638,7 @@ var Files = class extends View {
   }
   usesDefaultApp(path) {
     if (!this.root || this.on) return false;
-    const extensions = shared2("file-explorer.externalExtensions");
+    const extensions = shared3("file-explorer.externalExtensions");
     if (!Array.isArray(extensions) || !extensions.length) return false;
     const name = base(path).toLowerCase();
     return extensions.some((ext) => typeof ext === "string" && ext.startsWith(".") && name.length > ext.length && name.endsWith(ext));
@@ -1643,7 +1669,7 @@ var Files = class extends View {
     const { root, on, context } = this;
     const go = (listing, cx2) => {
       const p = plan(items, dir, listing, folds);
-      if (p.error) return notify3({ title: items.length === 1 ? "Couldn't move it" : `Couldn't move ${items.length} items`, body: p.error, level: "error" });
+      if (p.error) return notify4({ title: items.length === 1 ? "Couldn't move it" : `Couldn't move ${items.length} items`, body: p.error, level: "error" });
       if (p.moves.length === 1) this.act({ op: "move", root, on, from: p.moves[0].from, to: p.moves[0].to, dropped: true }, cx2);
       else if (p.moves.length) this.act({ op: "move", root, on, moves: p.moves, dropped: true }, cx2);
     };
@@ -1653,7 +1679,7 @@ var Files = class extends View {
       try {
         listing = await this.listFolder(dir ? under(root, dir) : root, on);
       } catch (e) {
-        return notify3({ title: `Couldn't move ${items.length} items`, body: `${dir || "The top folder"} could not be read: ${e}`, level: "error" });
+        return notify4({ title: `Couldn't move ${items.length} items`, body: `${dir || "The top folder"} could not be read: ${e}`, level: "error" });
       }
       if (this.context !== context) return;
       go(listing, cx2);
@@ -1690,33 +1716,15 @@ var Files = class extends View {
   // which file is kept in shared state, for the next click and for activeFile().
   open(path, cx) {
     if (!this.root) return;
-    const file = { path: under(this.root, path), on: this.on ?? null };
-    const tabs = (s) => (s?.tabs ?? []).map((t) => t.id), here = tabs(spaces().find((s) => s.active));
-    const shown = shared2(`${EDITOR}.shown`) ?? {};
-    const open2 = here.find((tab) => shown[tab]?.path === file.path && shown[tab].on === file.on);
-    if (open2) return run3("tab.select", { id: open2 });
-    if (this.opening) return;
-    this.opening = true;
-    const git = [this.git, ...this.nestedGit.values()].filter((g) => g.root && within(file.path, g.root)).sort((a, b) => b.root.length - a.root.length)[0];
-    const diff = { root: git?.checkout ?? this.root, path: file.path.slice(under(git?.root ?? this.root, "").length), on: file.on };
-    cx.spawn(async () => {
-      try {
-        const r = await exec4("herdr-app", ["do", "tab.new", JSON.stringify({ mod: EDITOR, name: base(path), props: { diff } })]);
-        if (r.code !== 0) throw new Error(r.stderr || r.stdout);
-        const live = new Set(spaces().flatMap(tabs));
-        setShared2(`${EDITOR}.shown`, { ...Object.fromEntries(Object.entries(shared2(`${EDITOR}.shown`) ?? {}).filter(([tab]) => live.has(tab))), [JSON.parse(r.stdout).tab]: file });
-      } catch (e) {
-        notify3({ title: "Couldn't open it", body: String(e?.message ?? e), level: "error" });
-      } finally {
-        this.opening = false;
-      }
-    });
+    const file = under(this.root, path);
+    const git = [this.git, ...this.nestedGit.values()].filter((g) => g.root && within(file, g.root)).sort((a, b) => b.root.length - a.root.length)[0];
+    cx.spawn(() => openFile({ file, root: git?.checkout ?? this.root, path: file.slice(under(git?.root ?? this.root, "").length), on: this.on ?? null }));
   }
   // The row that stands for the file the tab's editor shows (its `file-editor.shown`): the
   // file's own, or the closed folder it is in, the topmost one. A path under the folder shown,
   // or null: the tab has no editor, the editor no file, or the file is not under this folder.
   activeFile() {
-    const tab = focused2()?.tab, s = tab ? shared2(`${EDITOR}.shown`)?.[tab] : null;
+    const tab = focused2()?.tab, s = tab ? shared3(`${EDITOR}.shown`)?.[tab] : null;
     if (!this.root || typeof s?.path !== "string" || (s.on ?? null) !== (this.on ?? null)) return null;
     const prefix = this.root.replace(/\/+$/, "") + "/";
     if (!s.path.startsWith(prefix)) return null;
@@ -1732,7 +1740,7 @@ var Files = class extends View {
   }
   reveal(cx) {
     const path = this.activeFile();
-    if (!path) return notify3({ title: "Cannot reveal this file", body: "The active editor file must be inside the folder shown in Files." });
+    if (!path) return notify4({ title: "Cannot reveal this file", body: "The active editor file must be inside the folder shown in Files." });
     for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) this.folders.add(path.slice(0, i));
     this.handle.focus();
     this.cursor = this.scrollTo = path;
@@ -1760,7 +1768,7 @@ var Files = class extends View {
     let next = path;
     if (e.key === "escape") {
       const pane = focused2()?.pane;
-      if (pane) run3("pane.focus", { pane });
+      if (pane) run4("pane.focus", { pane });
     } else if (!this.tree.length) return;
     else if (e.key === "down" || e.key === "up") {
       next = this.tree[Math.max(0, Math.min(this.tree.length - 1, at2 + (e.key === "down" ? 1 : -1)))];
@@ -1888,10 +1896,10 @@ var Files = class extends View {
   // Answer only a live tab menu. Publish in the same draw as the folder
   // header, or from the panel's normal timer while another panel is shown.
   publishFolder() {
-    const folder = shared2("file-explorer.folder");
+    const folder = shared3("file-explorer.folder");
     if (!folder?.request || folder.tab !== focused2()?.tab) return;
     const root = this.root ?? null, on = this.on ?? null;
-    if (folder.root !== root || folder.on !== on) setShared2("file-explorer.folder", { ...folder, root, on });
+    if (folder.root !== root || folder.on !== on) setShared3("file-explorer.folder", { ...folder, root, on });
   }
   render(cx) {
     if (this.other) return this.other.render(cx);
@@ -1905,12 +1913,12 @@ var Files = class extends View {
     });
     const t = theme4();
     const active = this.activeFile(), shown = this.shown(active);
-    const reveal2 = shared2("file-explorer.reveal");
+    const reveal2 = shared3("file-explorer.reveal");
     if (reveal2 && reveal2.tab === focused2()?.tab) cx.spawn(async (cx2) => {
       await cx2.sleep(0);
-      if (shared2("file-explorer.reveal")?.at !== reveal2.at) return;
-      setShared2("file-explorer.reveal", null);
-      if (Date.now() - reveal2.at < 1e4 && focused2()?.tab === reveal2.tab && shared2("file-editor.shown")?.[reveal2.tab]?.path === reveal2.path && (this.on ?? null) === reveal2.on) this.reveal(cx2);
+      if (shared3("file-explorer.reveal")?.at !== reveal2.at) return;
+      setShared3("file-explorer.reveal", null);
+      if (Date.now() - reveal2.at < 1e4 && focused2()?.tab === reveal2.tab && shared3("file-editor.shown")?.[reveal2.tab]?.path === reveal2.path && (this.on ?? null) === reveal2.on) this.reveal(cx2);
     });
     this.tree = [];
     const highlight = this.handle.is_focused() ? this.cursor ?? shown ?? this.entries.get("")?.[0]?.name : shown;
@@ -1926,7 +1934,7 @@ var Files = class extends View {
         this.scrollTo = null;
         cx.spawn(async (cx2) => {
           await cx2.sleep(0);
-          notify3({ title: "File is outside the visible tree", body: this.error || "The file is missing or the folder listing reached its limit." });
+          notify4({ title: "File is outside the visible tree", body: this.error || "The file is missing or the folder listing reached its limit." });
         });
       }
     }

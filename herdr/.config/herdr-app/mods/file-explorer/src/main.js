@@ -28,6 +28,7 @@ import { fileIcon, folderIcon } from "./icons.js";
 import * as ops from "./ops.js";
 import { formatShortcut } from "./shortcut.js";
 import { sh } from "./sh.js";
+import { openFile } from "../../repo-changes/open.js";
 
 const MOD = "file-explorer";
 // The mod that shows a file, one tab each.
@@ -922,26 +923,9 @@ export default class Files extends View {
   // which file is kept in shared state, for the next click and for activeFile().
   open(path, cx) {
     if (!this.root) return;
-    const file = { path: ops.under(this.root, path), on: this.on ?? null };
-    const tabs = s => (s?.tabs ?? []).map(t => t.id), here = tabs(spaces().find(s => s.active));
-    const shown = shared(`${EDITOR}.shown`) ?? {};
-    const open = here.find(tab => shown[tab]?.path === file.path && shown[tab].on === file.on);
-    if (open) return run("tab.select", { id: open });
-    // The second press of a double-click comes before the first one's tab.
-    if (this.opening) return;
-    this.opening = true;
-    const git = [this.git, ...this.nestedGit.values()].filter(g => g.root && ops.within(file.path, g.root)).sort((a, b) => b.root.length - a.root.length)[0];
-    const diff = { root: git?.checkout ?? this.root, path: file.path.slice(ops.under(git?.root ?? this.root, "").length), on: file.on };
-    cx.spawn(async () => {
-      try {
-        // run() doesn't say which tab it made; the command line does.
-        const r = await exec("herdr-app", ["do", "tab.new", JSON.stringify({ mod: EDITOR, name: ops.base(path), props: { diff } })]);
-        if (r.code !== 0) throw new Error(r.stderr || r.stdout);
-        const live = new Set(spaces().flatMap(tabs));
-        setShared(`${EDITOR}.shown`, { ...Object.fromEntries(Object.entries(shared(`${EDITOR}.shown`) ?? {}).filter(([tab]) => live.has(tab))), [JSON.parse(r.stdout).tab]: file });
-      } catch (e) { notify({ title: "Couldn't open it", body: String(e?.message ?? e), level: "error" }); }
-      finally { this.opening = false; }
-    });
+    const file = ops.under(this.root, path);
+    const git = [this.git, ...this.nestedGit.values()].filter(g => g.root && ops.within(file, g.root)).sort((a, b) => b.root.length - a.root.length)[0];
+    cx.spawn(() => openFile({ file, root: git?.checkout ?? this.root, path: file.slice(ops.under(git?.root ?? this.root, "").length), on: this.on ?? null }));
   }
 
   // The row that stands for the file the tab's editor shows (its `file-editor.shown`): the

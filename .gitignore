@@ -18,3 +18,7 @@ claude/.claude/*
 claude/.claude/skills/humanizer/
 .DS_Store
 .playwright-mcp/
+
+# Written by Herdr beside each mod
+herdr/**/gpui-kit.d.ts
+herdr/**/jsconfig.json
