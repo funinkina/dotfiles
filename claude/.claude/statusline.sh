@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Claude Code status line: reads session JSON on stdin, prints two rows.
 # Row 1: model / effort / dir / pr / agent
-# Row 2: context % / tokens / rate limits
+# Row 2: context % / tokens / rate limits (not in Herdr, whose sidebar and pane header show them)
 # Schema: https://code.claude.com/docs/en/statusline
 set -uo pipefail
 export LC_ALL=C
@@ -155,6 +155,16 @@ l1+="  ${BLU}${dir/#$HOME/$TILDE}${R}"
 
 [[ -n $pr ]]    && l1+="  ${CYN}#${pr}${R}"
 [[ -n $agent ]] && l1+="  ${D}[${agent}]${R}"
+
+# Herdr's pane header shows this terminal's context and cache, and its sidebar the limits.
+if [[ -n ${HC_TERMINAL_ID:-} ]]; then
+  ctx=$HOME/.cache/claude-context
+  [[ -z $cexp || $cwarm == true ]] || cexp=0
+  mkdir -p "$ctx" && printf '%s %s %s %s %s\n' "$pct" "$tin" "$ctxmax" "$big" "${cexp:--}" > "$ctx/$HC_TERMINAL_ID.$$" &&
+    mv "$ctx/$HC_TERMINAL_ID.$$" "$ctx/$HC_TERMINAL_ID"
+  printf '%s\n' "$l1"
+  exit
+fi
 
 # ---------- row 2 ----------
 hot=$(heat "$pct")

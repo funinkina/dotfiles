@@ -84,10 +84,14 @@ the `claude` package saves the numbers to `~/.cache/claude-limits`, so they move
 Claude session on this machine replies. Fable's comes from Claude's own cache in
 `~/.claude.json`, which it refreshes less often.
 
+**`mods/pane-header`** is the pane header without its hover buttons, plus, for a Claude session, its context and how long the
+prompt cache stays warm. `statusline.sh` saves them per terminal to `~/.cache/claude-context`; inside
+Herdr it prints only its first row, as the rest is in this header and the sidebar.
+
 `herdr-core/templates/reviewer.md` is a Haiku reviewer: `hc run --bg --name review reviewer "<task>"`.
 
 - Select it once per machine: `herdr-app do layout.switch '{"name":"repos"}'`.
-- `repos`, `repo-changes`, `my-tabs` and `space-agents` are clones of Herdr 0.1.21's files, so app updates don't reach them. To go back to
+- `repos`, `repo-changes`, `my-tabs`, `pane-header` and `space-agents` are clones of Herdr 0.1.21's files, so app updates don't reach them. To go back to
   the stock layout: `herdr-app do layout.switch '{"name":"main"}'`.
 - After editing a mod: `herdr-app check ~/.config/herdr-app/mods/<mod>`, and
   `node herdr/.config/herdr-app/mods/<mod>/test.mjs` for those that have one.
