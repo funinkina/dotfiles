@@ -1,5 +1,7 @@
 #!/bin/sh
 # Stop hook: notify with the session name (/rename title, else the auto title); click focuses Ghostty.
+# Herdr posts its own alerts for the agents in its terminals.
+[ -z "$HC_TERMINAL_ID" ] || exit 0
 in=$(cat)
 t=$(printf '%s' "$in" | jq -r .transcript_path)
 dir=$(printf '%s' "$in" | jq -r '.cwd | split("/") | last')

@@ -14,6 +14,7 @@ GNOME Shell. They are stowed and kept warm, not in use. See "Inactive desktop" b
 | `tmux`       | `~/.tmux.conf`                                      | Tmux                                              |
 | `git`        | `~/.gitconfig`                                      | Git                                               |
 | `ghostty`    | `~/.config/ghostty/config`                          | Ghostty terminal                                  |
+| `herdr`      | `~/.config/herdr-app/{settings.json,themes/,layouts/,mods/}`, `~/.config/herdr-core/templates/` | Herdr app — fonts, theme, multi-repo Changes panel, Subagents panel, `reviewer` agent (see [Herdr](#herdr)) |
 | `starship`   | `~/.config/starship.toml`                           | Starship prompt                                   |
 | `fastfetch`  | `~/.config/fastfetch/config.jsonc`                  | Fastfetch                                         |
 | `zed`        | `~/.config/zed/settings.json`                       | Zed editor                                        |
@@ -33,8 +34,35 @@ GNOME Shell. They are stowed and kept warm, not in use. See "Inactive desktop" b
 All packages installed:
 
 ```bash
-stow --no-folding fish tmux git kitty ghostty starship fastfetch zed vscode fontconfig color gnome btop electron scripts wireplumber applications satty claude niri quickshell walker elephant
+stow --no-folding fish tmux git kitty ghostty herdr starship fastfetch zed vscode fontconfig color gnome btop electron scripts wireplumber applications satty claude niri quickshell walker elephant
 ```
+
+## Herdr
+
+`layouts/repos.json` is Herdr's `main` layout with three changes:
+
+**`mods/repo-changes`** replaces the Changes panel. In a folder that isn't a git repo but holds some (`~/Redacto`), the
+panel lists every direct subfolder repo with changes; Commit acts on the open file's repo.
+Inside a repo it works like the stock panel.
+
+**`mods/my-tabs`** is the tab bar plus a "Subagents N" button, top right, shown while any
+run. **`mods/subagents`** is the panel it opens: Claude subagents from every open session
+(running, or finished in the last 10 minutes) and agents started with `hc run`, with the
+selected one's steps as live text. One that writes nothing for 30 minutes is taken for dead
+and hidden. Only a non-Claude `hc` agent opens as a terminal instead. `scan.sh` (needs `jq`) reads the
+subagents from Claude's own undocumented files in `~/.claude`; if a Claude update empties
+the list, look there first.
+
+`herdr-core/templates/reviewer.md` is a Haiku reviewer: `hc run --bg --name review reviewer "<task>"`.
+
+- Select it once per machine: `herdr-app do layout.switch '{"name":"repos"}'`.
+- `repos`, `repo-changes` and `my-tabs` are clones of Herdr 0.1.21's files, so app updates don't reach them. To go back to
+  the stock layout: `herdr-app do layout.switch '{"name":"main"}'`.
+- After editing a mod: `herdr-app check ~/.config/herdr-app/mods/<mod>`, and
+  `node herdr/.config/herdr-app/mods/<mod>/test.mjs` for `repo-changes` and `subagents`.
+- Keep a mod's code in its `main.js`: Herdr won't import a second file through a stow link.
+- Herdr doesn't see edits made through a stow link. To reload after one:
+  `touch -h ~/.config/herdr-app/mods/<mod>/main.js`.
 
 ## Snapshots (not stowed)
 
@@ -132,7 +160,7 @@ yay -S --needed - < snapshots/aurlist.txt
 
 # 2. Install stow + apply configs
 sudo pacman -S stow
-stow --no-folding fish tmux git kitty ghostty starship fastfetch zed vscode fontconfig color gnome btop electron scripts wireplumber applications satty claude niri quickshell walker elephant
+stow --no-folding fish tmux git kitty ghostty herdr starship fastfetch zed vscode fontconfig color gnome btop electron scripts wireplumber applications satty claude niri quickshell walker elephant
 
 # 3. Restore GNOME settings
 dconf load /org/gnome/ < snapshots/gnome-dconf.ini

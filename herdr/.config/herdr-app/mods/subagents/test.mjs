@@ -1,0 +1,60 @@
+// node test.mjs: runs scan.sh on made-up Claude files.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const root = mkdtempSync(join(tmpdir(), "subagents-")), now = Date.now();
+const scan = (...args) => execFileSync("sh", [join(import.meta.dirname, "scan.sh"), ...args], { encoding: "utf8", env: { ...process.env, CLAUDE_CONFIG_DIR: root, PATH: `${root}/bin:${process.env.PATH}` } })
+  .split("\n").filter(Boolean).map((line) => JSON.parse(line));
+const at = (s) => new Date(now - s * 1000).toISOString();
+const say = (type, s, content) => JSON.stringify({ type, timestamp: at(s), message: { content } });
+const tool = (id, name, input) => [{ type: "tool_use", id, name, input }];
+const dirs = {};
+const session = (pid, id) => {
+  mkdirSync(join(root, "sessions"), { recursive: true });
+  writeFileSync(join(root, "sessions", `${pid}.json`), JSON.stringify({ sessionId: id, name: `name ${id}`, startedAt: now - 3600e3 }));
+  mkdirSync(dirs[id] = join(root, "projects", "a b", id, "subagents"), { recursive: true });
+};
+const agent = (id, name, lines, meta = {}) => {
+  writeFileSync(join(dirs[id], `agent-${name}.jsonl`), lines.join("\n") + "\n");
+  writeFileSync(join(dirs[id], `agent-${name}.meta.json`), JSON.stringify({ description: name, agentType: "Explore", model: "haiku", ...meta }));
+};
+
+try {
+  session(process.pid, "live"); session(999999999, "dead");
+  const start = say("user", 60, "\n<pasted_content id=\"1\">\n<hc from=\"t1\">Do it</hc>");
+  agent("live", "running", [start, say("user", 59, "<system-reminder>\nnoise\n\nmore</system-reminder>"), say("user", 58, [{ type: "text", text: null }]), say("assistant", 50, tool("t1", "Read", { file_path: "/x" })), say("user", 49, [{ type: "tool_result", tool_use_id: "t1", content: "nope", is_error: true }]),
+    say("assistant", 40, tool("t2", "Bash", { command: "sleep 9", description: "Wait \"a bit\"" })), '{"type":"assistant","half wri']);
+  agent("live", "done", [start, say("assistant", 30, tool("t1", "SubagentHandback", { message: "All good" }))], { finished: true });
+  agent("live", "stopped", [start, say("user", 20, [{ type: "text", text: "[Request interrupted by user for tool use]" }])]);
+  agent("live", "long-done", [say("user", 5000, "Do it"), say("assistant", 4000, "ok")], { finished: true });
+  agent("live", "before-resume", [say("user", 9000, "Do it"), say("assistant", 8000, tool("t1", "Read", { file_path: "/x" }))]);
+  agent("live", "silent", [say("user", 3000, "Do it"), say("assistant", 2000, tool("t1", "Read", { file_path: "/x" }))]);
+  agent("dead", "orphan", [start]);
+
+  // A stand-in `hc`: one Claude helper, one other agent, one ordinary terminal.
+  mkdirSync(join(root, "bin"));
+  const terminal = { state: "live", status: "working", agent: "claude-code" };
+  const listed = { terminals: [{ ...terminal, address: "t8", parent: "t1", name: "helper", template: "reviewer" }, { ...terminal, address: "t9", parent: "t1", status: "done", agent: "pi" }, { ...terminal, address: "t1" }] };
+  writeFileSync(join(root, "bin", "hc"), `#!/bin/sh\ncase "$1 $2" in "ls --json") echo '${JSON.stringify(listed)}';; "get t8") echo '{"foreground":{"pid":${process.pid}}}';; *) echo '{"foreground":null}';; esac\n`);
+  chmodSync(join(root, "bin", "hc"), 0o755);
+  writeFileSync(join(root, "projects", "a b", "live.jsonl"), start + "\n");
+  const helpers = scan().filter((a) => a.terminal);
+  assert.deepEqual(helpers.map((a) => [a.terminal, a.title, a.state, a.type, a.file.split("/").pop()]), [["t8", "helper", "running", "reviewer", "live.jsonl"], ["t9", "t9", "done", "pi", ""]]);
+
+  const found = Object.fromEntries(scan().filter((a) => !a.terminal).map((a) => [a.title, a]));
+  assert.deepEqual(Object.fromEntries(Object.entries(found).map(([k, a]) => [k, a.state])), { running: "running", done: "done", stopped: "stopped" });
+  const { session: name, type, model, step, started } = found.running;
+  assert.deepEqual({ name, type, model, step }, { name: "name live", type: "Explore", model: "haiku", step: 'Bash Wait "a bit"' });
+  assert.ok(Math.abs(started - (now - 60e3)) < 1001);
+
+  assert.deepEqual(scan("show", found.running.file), [
+    { kind: "text", who: "user", text: "Do it" },
+    { kind: "tool", id: "t1", name: "Read", text: "/x" }, { kind: "result", id: "t1", error: true, text: "nope" },
+    { kind: "tool", id: "t2", name: "Bash", text: 'Wait "a bit"' },
+  ]);
+  assert.equal(scan("show", found.done.file).at(-1).text, "All good");
+  console.log("ok");
+} finally { rmSync(root, { recursive: true, force: true }); }
