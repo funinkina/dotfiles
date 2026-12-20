@@ -76,7 +76,11 @@ subagents from Claude's own undocumented files in `~/.claude`; if a Claude updat
 the list, look there first.
 
 **`mods/space-agents`** replaces the sidebar's separate Spaces and Agents lists with one:
-each space with its agents indented under it, and an agent's helpers under that.
+each space with its agents indented under it, and an agent's helpers under that. Below them, dimmed,
+are the past Claude sessions of the space's folder (a click runs `claude --resume`): those in a
+folder with no space of its own go to the nearest one above, and the home folder shows only its
+own. The + asks for a folder, and goes to its space if it has one (`⌘N` is still Herdr's own: a new
+space in the folder you are in). `past.sh` (needs `jq`) reads them from Claude's undocumented files in `~/.claude`.
 
 **`mods/claude-usage`** sits at the bottom of the sidebar: the 5-hour, weekly and Fable limits, with a
 line on each bar for how much of the window has passed, and when it resets. `statusline.sh` in

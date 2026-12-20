@@ -1,11 +1,16 @@
 // node test.mjs: draws the list from made-up spaces and agents, and checks what sits under what.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Every element call chains; ids, highlights and children are kept.
 globalThis.el = (kids = [], node = { kids }) => {
   const e = new Proxy(() => {}, { get: (_t, name) => name === "node" ? node : (...args) => {
     if (name === "id") node.id = args[0];
+    if (name === "on_click") node.click = args[0];
     if (name === "bg" && args[0] === "selected") node.on = true;
     if (name === "child") node.kids.push(args[0]);
     if (name === "children") node.kids.push(...args[0]);
@@ -22,13 +27,13 @@ globalThis.data = {
   terminals: [{ address: "t4", parent: "t1", state: "live", name: "helper" }, { address: "t5", parent: "t1", state: "exited" }],
 };
 const herdr = `
-  const { spaces, agents, terminals } = globalThis.data, none = () => null;
+  const none = () => null;
   export const checking = () => true, theme = () => ({ selected: "selected", blocked: "#f00", border: "#000" });
   export const layout = () => ({ id: "sidebar", size: { px: globalThis.data.width ?? 268 } }), layoutOptions = () => ({}), window = none, shared = none;
   export const setAgentOrder = (order) => { globalThis.order = order; };
-  const list = (x) => () => x; const s = list(spaces), a = list(agents), k = list(terminals), z = list([]);
+  const s = () => globalThis.data.spaces, a = () => globalThis.data.agents, k = () => globalThis.data.terminals, z = () => [];
   export { s as spaces, a as agents, k as terminals, z as machines, z as panes, z as keys };
-  export const exec = none, focused = none, hc = none, openOverlay = none, run = none, setShared = none, watchFolder = none;`;
+  export const home = () => "/home/me", appHome = none, exec = none, focused = none, hc = none, openOverlay = none, notify = (n) => { throw new Error(n.body); }, pickFolder = async () => globalThis.picked, run = (...a) => globalThis.ran.push(a), setShared = none, watchFolder = none;`;
 const stubs = {
   "gpui-kit": "export class View {} export const div = () => globalThis.el(), svg = div, image = div;",
   "gpui-base": "export const h_flex = () => globalThis.el(), v_flex = h_flex; export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };",
@@ -40,11 +45,16 @@ registerHooks({
 });
 
 const { default: SpaceAgents } = await import("./main.js");
-const draw = () => {
+globalThis.ran = [];
+let clicks;
+const draw = (past = []) => {
   const view = new SpaceAgents(), rows = [];
   view.init(null, {});
-  const walk = ({ id, on, kids }) => {
-    if (/^(space-(?!agents)|agent-t|helper-t)/.test(id)) rows.push(id + (on ? "*" : ""));
+  view.past.list = past;
+  clicks = {};
+  const walk = ({ id, on, kids, click }) => {
+    if (/^(space-(?!agents)|agent-t|helper-t|past-|sheet-new-space)/.test(id)) clicks[id] = click;
+    if (/^(space-(?!agents)|agent-t|helper-t|past-)/.test(id)) rows.push(id + (on ? "*" : ""));
     for (const kid of kids) if (kid?.node) walk(kid.node);
   };
   walk(view.render().node);
@@ -64,4 +74,47 @@ assert.equal(draw()[0], "space-a*");
 // The rail lists helpers that are agents on their own.
 globalThis.data.width = 76;
 assert.deepEqual(draw(), ["space-a*", "agent-t2", "agent-t1", "agent-t4", "space-b", "agent-t3", "space-empty"]);
+
+// Past sessions: under the space whose folder is nearest, home's own only, and not one that a terminal shows.
+globalThis.data.width = 268;
+globalThis.data.spaces = [["work", "/w"], ["api", "/w/api"], ["home", "/home/me"]].map(([id, folder]) => ({ id, name: id, folder, machine: null, active: false, tabs: [] }));
+globalThis.data.agents = [agent("t1", "work", { title: "✳ shown" })];
+globalThis.data.terminals = [];
+const past = (id, cwd, more = {}) => ({ id, cwd, title: id, at: 0, running: false, ...more });
+const sessions = [past("a", "/w/api/src"), past("b", "/w"), past("c", "/w/api2"), past("d", "/home/me/x"), past("e", "/home/me"), past("shown", "/w", { running: true }), past("f", "/w"), past("g", "/w")];
+assert.deepEqual(draw(sessions), ["space-work", "agent-t1", "past-work-b", "past-work-c", "past-work-f", "past-more-work", "space-api", "past-api-a", "space-home", "past-home-e"]);
+clicks["past-api-a"](null, { notify() {} });
+assert.deepEqual(globalThis.ran.at(-1), ["tab.new", { space: "api", folder: "/w/api/src", argv: ["claude", "--resume", "a"] }]);
+
+// The + asks for a folder: one that has a space is shown, another gets one, and cancelling does nothing.
+const plus = async (folder) => {
+  globalThis.ran = []; globalThis.picked = folder;
+  let work; clicks["sheet-new-space"](null, { spawn(run) { work = run(this); } }); await work;
+  return globalThis.ran;
+};
+assert.deepEqual(await plus("/w/api/"), [["space.select", { id: "api" }]]);
+assert.deepEqual(await plus("/w/new"), [["space.new", { folder: "/w/new", machine: "" }]]);
+assert.deepEqual(await plus(null), []);
+
+// past.sh, on made-up files.
+const top = realpathSync(mkdtempSync(join(tmpdir(), "past-")));
+try {
+  const file = (id, ...lines) => writeFileSync(join(top, "projects/p", `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const said = (cwd = top) => ({ type: "user", cwd, message: { content: 'a "cwd":"/fake" b' }, timestamp: "2026-12-20T10:00:00.123Z" });
+  mkdirSync(join(top, "projects/p"), { recursive: true }); mkdirSync(join(top, "sessions"));
+  const ai = (aiTitle) => ({ type: "ai-title", aiTitle });
+  file("plain", said(), ai("old"), ai('new "one"'));
+  file("named", said(), { type: "custom-title", customTitle: "mine" }, ai("theirs"));
+  file("far", said(), ai("early"), { type: "x", blob: "y".repeat(500000) });
+  file("script", said()); file("gone", said("/no/such/folder"), ai("gone")); file("open", said(), ai("open")); file("back", said(), ai("back"));
+  for (const [pid, sessionId, kind] of [[process.pid, "open", "interactive"], [process.ppid, "back", "bg"], [99999999, "plain", "interactive"]])
+    writeFileSync(join(top, `sessions/${pid}.json`), JSON.stringify({ sessionId, kind }));
+  const scan = (stamp = "") => execFileSync("sh", [join(import.meta.dirname, "past.sh"), stamp], { env: { ...process.env, CLAUDE_CONFIG_DIR: top } }).toString().trim().split("\n");
+  const [stamp, ...lines] = scan();
+  assert.deepEqual(lines.map((l) => JSON.parse(l)).map((s) => [s.id, s.title, s.running]).sort(), [["back", "back", true], ["far", "early", false], ["named", "mine", false], ["plain", 'new "one"', false]]);
+  assert.deepEqual(JSON.parse(lines[0]), { ...JSON.parse(lines[0]), cwd: top, at: Date.UTC(2026, 11, 20, 10) / 1000 });
+  assert.deepEqual(scan(stamp), [""]);
+  file("plain", said(), ai("again")); file("open", said(), said(), ai("open"));
+  assert.notEqual(scan(stamp)[0], stamp);
+} finally { rmSync(top, { recursive: true, force: true }); }
 console.log("ok");

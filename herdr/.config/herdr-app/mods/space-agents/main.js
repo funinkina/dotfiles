@@ -1,9 +1,10 @@
-// Herdr's sidebar lists (sheet-side) as one: each space with its agents under it. Made from Herdr
+// Herdr's sidebar lists (sheet-side) as one: each space with its agents under it, then the past
+// Claude sessions of its folder, to open again. Made from Herdr
 // 0.1.21's sheet-side; its top, footer and menus are still used from there. One file, since an
 // import can't cross a stow link.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, exec, focused, hc, keys, layout, layoutOptions, machines, openOverlay, panes, run, setAgentOrder, setShared, shared, spaces, terminals, theme, watchFolder, window } from "herdr";
+import { agents, appHome, checking, exec, focused, hc, home, keys, layout, layoutOptions, machines, notify, openOverlay, panes, pickFolder, run, setAgentOrder, setShared, shared, spaces, terminals, theme, watchFolder, window } from "herdr";
 
 // ---- the sidebar itself (sidebar.js, menus.js)
 
@@ -1031,6 +1032,90 @@ class AgentList {
   }
 }
 
+// The folder each space on this computer is in: its repo's, when it is in one.
+function places(git) {
+  const sp = spaces(), { locations } = spaceLocations(sp, panes());
+  return sp.flatMap((s, i) => {
+    const { machine, cwd, key } = locations[i];
+    if (machine || !cwd) return [];
+    const top = git[key]?.repo && JSON.parse(git[key].repo)[1].replace(/\/\.git$/, "");
+    return [{ id: s.id, dir: top && within(cwd, top) ? top : cwd }];
+  });
+}
+
+// ---- past Claude sessions
+
+const PAST_SHOWN = 3, PAST_MOST = 50;
+const within = (path, dir) => path === dir || path.startsWith(`${dir.replace(/\/+$/, "")}/`);
+
+class PastList {
+  constructor(cx, persist) {
+    this.list = [];
+    this.stamp = "";
+    this.opened = new Map(); // session -> when it was clicked: its row goes until it is seen running
+    try { this.open = new Set(JSON.parse(localStorage.getItem("past.open") ?? "[]")); } catch { this.open = new Set(); }
+    if (!persist) return;
+    this.read(cx);
+    cx.timer.every(10000, cx => { if (window()?.visible) this.read(cx); });
+  }
+
+  read(cx) {
+    if (this.reading) return;
+    this.reading = true;
+    cx.spawn(async cx => {
+      try {
+        const r = await exec("sh", [`${appHome()}/mods/space-agents/past.sh`, this.stamp], { timeout: 30000 });
+        if (r.code === 0 && r.stdout) {
+          const [stamp, ...lines] = r.stdout.trim().split("\n");
+          this.list = lines.map(line => JSON.parse(line)).sort((a, b) => b.at - a.at);
+          this.stamp = stamp;
+          cx.notify();
+        }
+      } catch {}
+      this.reading = false;
+    });
+  }
+
+  // Space -> its sessions: those of the folder it is in (its repo, when in one) and of the folders
+  // under it, unless another space is nearer. The home folder has only its own, or it would have all.
+  bySpace(git) {
+    const at = places(git), now = Date.now(), titles = new Set(agents().map(a => clean(a.title))), out = new Map();
+    for (const s of this.list) {
+      if (now - (this.opened.get(s.id) ?? 0) < 20000 || s.running && titles.has(clean(s.title))) continue;
+      const near = at.filter(({ dir }) => dir === home() ? s.cwd === dir : within(s.cwd, dir));
+      const depth = Math.max(...near.map(({ dir }) => dir.length));
+      for (const { id, dir } of near) if (dir.length === depth) out.set(id, [...(out.get(id) ?? []), s]);
+    }
+    return out;
+  }
+
+  rows(t, space, list, indent) {
+    const all = this.open.has(space), more = list.length - PAST_SHOWN;
+    const rows = list.slice(0, all ? PAST_MOST : PAST_SHOWN).map(s => h_flex().id(`past-${space}-${s.id}`).h(26).pl(indent).pr(8).gap(7).rounded(7).flex_none().items_center()
+      .hover(st => st.bg(t.hover)).cursor_pointer().tooltip(`Open again · ${s.title} · ${s.cwd}`)
+      .on_click((_e, cx) => {
+        this.opened.set(s.id, Date.now());
+        run("tab.new", { space, folder: s.cwd, argv: ["claude", "--resume", s.id] });
+        cx.notify();
+      })
+      .child(image("icons/claude.svg").size(15).flex_none().opacity(0.4))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(s.title))
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(age(Date.now() - s.at * 1000)))
+      .child(div().w(14).flex_none()));
+    if (more > 0) rows.push(h_flex().id(`past-more-${space}`).h(22).pl(indent).pr(8).gap(7).rounded(7).flex_none().items_center()
+      .text_size(11.5).text_color(t.dim).cursor_pointer().hover(st => st.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => {
+        if (all) this.open.delete(space); else this.open.add(space);
+        const live = new Set(spaces().map(s => s.id));
+        localStorage.setItem("past.open", JSON.stringify([...this.open].filter(id => live.has(id))));
+        cx.notify();
+      })
+      .child(h_flex().w(15).flex_none().justify_center().child(icon(all ? "chevron-down" : "chevron-right", 11)))
+      .child(all ? "Show fewer" : `${Math.min(more, PAST_MOST - PAST_SHOWN)} more`));
+    return rows;
+  }
+}
+
 // ---- the list (main.js)
 
 export default class SpaceAgents extends View {
@@ -1038,6 +1123,7 @@ export default class SpaceAgents extends View {
     const persist = !checking();
     this.spaces = new SpaceList(cx, persist);
     this.agents = new AgentList(cx, persist);
+    this.past = new PastList(cx, persist);
     this.scroll = ScrollHandle.new();
   }
 
@@ -1068,6 +1154,19 @@ export default class SpaceAgents extends View {
       .text_size(11.5).font_medium().text_color(t.dim).child(title);
   }
 
+  // Herdr's own "New space" opens the folder you are in, a second time: this asks which, and goes
+  // to its space if it has one.
+  newSpace(cx) {
+    cx.spawn(async () => {
+      try {
+        const folder = (await pickFolder({ prompt: "Open Space" }))?.replace(/(.)\/+$/, "$1");
+        if (!folder) return;
+        const open = places(this.spaces.git).find(({ dir }) => dir === folder);
+        if (open) run("space.select", { id: open.id }); else run("space.new", { folder, machine: "" });
+      } catch (e) { notify({ title: "Couldn't open the space", body: String(e?.message ?? e), level: "error" }); }
+    });
+  }
+
   revealSpace() {
     if (this.spaces.activeAt >= 0) this.scroll.scroll_to_item(this.spaces.activeAt);
   }
@@ -1081,7 +1180,9 @@ export default class SpaceAgents extends View {
   spaceList(t, narrow, mac, width) {
     const searchRow = mac && !narrow && !window()?.fullscreen;
     const allSpaces = spaces();
-    const spaceRows = this.spaces.rows(t, narrow, allSpaces, this.agents.inside(t, narrow));
+    const inside = this.agents.inside(t, narrow), past = narrow ? new Map() : this.past.bySpace(this.spaces.git);
+    const spaceRows = this.spaces.rows(t, narrow, allSpaces, { ...inside,
+      rows: (id, tree) => [...inside.rows(id, tree), ...this.past.rows(t, id, past.get(id) ?? [], tree ? 52 : 32)] });
     const active = allSpaces.find(s => s.active)?.id;
     if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.narrow !== narrow) {
       this.revealed = active;
@@ -1096,7 +1197,7 @@ export default class SpaceAgents extends View {
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
       .child(this.heading(t, narrow ? "" : this.title(t)).mt(1).mx(narrow ? 0 : 8)
         .when(narrow, el => el.justify_center().px(0))
-        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))
+        .child(this.button(t, "sheet-new-space", "plus", "New space…", (_e, cx) => this.newSpace(cx))))
       .child(v_flex().id("sheet-spaces").flex_1().min_h(0).gap(narrow ? 0 : 4).px(narrow ? 0 : 8)
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
