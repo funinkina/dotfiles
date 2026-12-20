@@ -1,8 +1,10 @@
 #!/bin/sh
 # Claude Code's subagents, read from its own files (undocumented: recheck if a Claude update empties the list).
-#   scan.sh              one JSON line per subagent of a live session (running, or ended in the last 10 minutes)
-#                        and per agent started with `hc run`, which has a `terminal` and, if it's Claude, a `file`
-#   scan.sh show <file>  a transcript's last 300 steps, one JSON line each
+#   scan.sh live <terminal>  the Claude session in that terminal, then its subagents (running, or ended in the last
+#                            10 minutes) and the agents it started with `hc run`, which have a `terminal` and, if
+#                            they're Claude, a `file`: one JSON line each
+#   scan.sh past <terminal>  that session's 50 latest subagents
+#   scan.sh show <file>      a transcript's last 300 steps, one JSON line each
 root=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 # Raw `"type":"x"` only matches real entries: inside message text the quotes are escaped.
 entries() { grep -E '"type":"(user|assistant)"' "$1"; }
@@ -20,9 +22,57 @@ if [ "$1" = show ]; then
   exit 0
 fi
 
-hc ls --json 2>/dev/null | jq -c '.terminals[] | select(.parent and .state == "live" and .status)' | while IFS= read -r helper; do
+# describe <file> <session file> <past>: past ones are over, so an unfinished one counts as stopped.
+describe() {
+  file=$1 meta=${1%.jsonl}.meta.json
+  [ -f "$file" ] && [ -f "$meta" ] || return 0
+  { head -n 1 "$file"; entries "$file" | tail -n 6; } | jq -cRn --arg file "$file" --argjson bytes "$(wc -c < "$file")" \
+    --slurpfile session "$2" --slurpfile meta "$meta" --argjson past "$3" "$steps"'
+    def ms: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 * 1000;
+    [inputs | fromjson?] as $all | $session[0] as $s | $meta[0] as $m | [$all[] | .timestamp // empty | ms] as $times
+    | [$all[1:][] | steps?] as $steps | ($steps | last) as $last
+    | (if $m.finished then "done" elif $past or ($last.text // "" | startswith("[Request interrupted")) then "stopped" else "running" end) as $state
+    | select($times | length > 0)
+    | select($past or (
+        # An unfinished one from before this session was resumed died with the old process.
+        ($state == "done" or ($times | max) >= ($s.startedAt // 0) - 1000)
+        # shortcut: one that died without a trace looks like one in a long silent step, so 30 quiet minutes drops both; use a real end marker if Claude adds one.
+        and ($times | max) > (now - (if $state == "running" then 1800 else 600 end)) * 1000))
+    | {file: $file, bytes: $bytes, state: $state, title: ($m.description // "Subagent"), type: ($m.agentType // ""),
+       model: ($m.model // "" | sub("^claude-"; "")), started: ($times | min), updated: ($times | max),
+       step: ([$steps[] | select(.kind == "tool")] | last | if . then .name + " " + .text else "" end)}'
+}
+
+# session_of <terminal>: the file in sessions/ of the Claude it runs.
+session_of() {
+  info=$(hc get "$1" --json 2>/dev/null)
+  session=$root/sessions/$(printf '%s' "$info" | jq -r '.foreground.pid // "none"').json
+  if [ -f "$session" ]; then echo "$session"; return; fi
+  # A background session runs outside the terminal, which shows its name as the title.
+  title=$(printf '%s' "$info" | jq -r 'select(.foreground.argv[0] // "" | endswith("claude")) | .title // empty')
+  [ -n "$title" ] || return
+  for session in "$root"/sessions/*.json; do
+    [ -f "$session" ] && kill -0 "$(basename "$session" .json)" 2>/dev/null || continue
+    jq -r --arg title "$title" --arg file "$session" 'select(.kind == "bg" and .name == $title) | "\(.updatedAt // 0) \($file)"' "$session"
+  done | sort -rn | head -n 1 | cut -d ' ' -f 2-
+}
+
+current=$(session_of "$2")
+id=$([ -n "$current" ] && jq -r '.sessionId // empty' "$current")
+
+if [ "$1" = past ]; then
+  [ -n "$id" ] || exit 0
+  find "$root"/projects/*/"$id"/subagents -name 'agent-*.jsonl' -exec ls -t {} + 2>/dev/null | head -n 50 | while IFS= read -r file; do
+    describe "$file" "$current" true
+  done
+  exit 0
+fi
+
+jq -cn --arg session "$id" '{session: $session}'
+
+hc ls --json 2>/dev/null | jq -c --arg parent "$2" '.terminals[] | select(.parent == $parent and .state == "live" and .status)' | while IFS= read -r helper; do
   terminal=$(printf '%s' "$helper" | jq -r .address)
-  session=$root/sessions/$(hc get "$terminal" --json 2>/dev/null | jq -r '.foreground.pid // "none"').json
+  session=$(session_of "$terminal")
   file= bytes=0
   if [ -f "$session" ]; then
     for found in "$root"/projects/*/"$(jq -r .sessionId "$session")".jsonl; do
@@ -30,36 +80,17 @@ hc ls --json 2>/dev/null | jq -c '.terminals[] | select(.parent and .state == "l
     done
   else session=/dev/null; fi
   printf '%s' "$helper" | jq -c --arg file "$file" --argjson bytes "$bytes" --slurpfile session "$session" \
-    '$session[0] as $s | {file: $file, bytes: $bytes, terminal: .address, state: (if .status == "working" then "running" else .status end), session: "",
+    '$session[0] as $s | {file: $file, bytes: $bytes, terminal: .address, state: (if .status == "working" then "running" else .status end),
       title: (.name // .title // .address), type: (.template // .agent // ""), model: "", started: ($s.startedAt // 0), updated: ($s.statusUpdatedAt // 0), step: ""}'
 done
 
-for session in "$root"/sessions/*.json; do
-  [ -f "$session" ] && kill -0 "$(basename "$session" .json)" 2>/dev/null || continue
-  id=$(jq -r '.sessionId // empty' "$session")
-  for dir in "$root"/projects/*/"${id:-none}"/subagents; do
-    [ -d "$dir" ] || continue
-    {
-      find "$dir" -name 'agent-*.meta.json' -exec grep -LE '"finished": *true' {} + | sed 's/\.meta\.json$/.jsonl/'
-      find "$dir" -name 'agent-*.jsonl' -mmin -10
-    } | sort -u | while IFS= read -r file; do
-      meta=${file%.jsonl}.meta.json
-      [ -f "$file" ] && [ -f "$meta" ] || continue
-      { head -n 1 "$file"; entries "$file" | tail -n 6; } | jq -cRn --arg file "$file" --argjson bytes "$(wc -c < "$file")" \
-        --slurpfile session "$session" --slurpfile meta "$meta" "$steps"'
-        def ms: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 * 1000;
-        [inputs | fromjson?] as $all | $session[0] as $s | $meta[0] as $m | [$all[] | .timestamp // empty | ms] as $times
-        | [$all[1:][] | steps?] as $steps | ($steps | last) as $last
-        | (if $m.finished then "done" elif ($last.text // "" | startswith("[Request interrupted")) then "stopped" else "running" end) as $state
-        | select($times | length > 0)
-        # An unfinished one from before this session was resumed died with the old process.
-        | select($state == "done" or ($times | max) >= ($s.startedAt // 0) - 1000)
-        # shortcut: one that died without a trace looks like one in a long silent step, so 30 quiet minutes hides both; use a real end marker if Claude adds one.
-        | select($state != "running" or ($times | max) > (now - 1800) * 1000)
-        | select($state == "running" or ($times | max) > (now - 600) * 1000)
-        | {file: $file, bytes: $bytes, state: $state, session: ($s.name // ""), title: ($m.description // "Subagent"), type: ($m.agentType // ""),
-           model: ($m.model // "" | sub("^claude-"; "")), started: ($times | min), updated: ($times | max),
-           step: ([$steps[] | select(.kind == "tool")] | last | if . then .name + " " + .text else "" end)}'
-    done
+[ -n "$id" ] || exit 0
+for dir in "$root"/projects/*/"$id"/subagents; do
+  [ -d "$dir" ] || continue
+  {
+    find "$dir" -name 'agent-*.meta.json' -exec grep -LE '"finished": *true' {} + | sed 's/\.meta\.json$/.jsonl/'
+    find "$dir" -name 'agent-*.jsonl' -mmin -10
+  } | sort -u | while IFS= read -r file; do
+    describe "$file" "$current" false
   done
 done

@@ -1,6 +1,6 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, layoutOptions, settings, exec, appHome } from "herdr";
+import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, layoutOptions, settings, focused, exec, appHome } from "herdr";
 
 // Herdr's sidebar.js, inlined: an import can't cross a stow link.
 const SIDEBAR = { id: "sidebar" };
@@ -125,7 +125,9 @@ export default class Tabs extends View {
     this.counting = true;
     cx.spawn(async cx => {
       let count = 0;
-      try { count = (await exec("sh", [`${appHome()}/mods/subagents/scan.sh`])).stdout.split('"state":"running"').length - 1; } catch {}
+      const f = focused();
+      this.terminal = f?.shown ?? f?.terminal ?? f?.agent ?? this.terminal;
+      try { count = (await exec("sh", [`${appHome()}/mods/subagents/scan.sh`, "live", this.terminal ?? ""])).stdout.split('"state":"running"').length - 1; } catch {}
       this.counting = false;
       if (count !== this.subagents) { this.subagents = count; cx.notify(); }
     });
@@ -307,9 +309,7 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const subagents = this.subagents;
-    // Stays while its panel is open, so there's a way to close it.
-    const showSubagents = subagents > 0 || shownPanel(findNode(root, "panel"), findNode(root, "panel-body")) === "subagents";
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), ...(showSubagents ? ["subagents"] : [])];
+    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "subagents"];
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -320,8 +320,8 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0) + (showSubagents ? 122 : 0);
-    const iconWidths = (enabled.filter(panel => panel === "files" || panel === "changes").length + (showSubagents ? 1 : 0)) * 32;
+    const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0) + 122;
+    const iconWidths = enabled.filter(panel => ["files", "changes", "subagents"].includes(panel)).length * 32;
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
@@ -439,7 +439,7 @@ export default class Tabs extends View {
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
-        .when(panelIcons && showSubagents, el => el.child(panelButton("subagents", subagents ? `Subagents ${subagents}` : "Subagents", "mods/subagents/subagents.svg")))
+        .when(panelIcons, el => el.child(panelButton("subagents", subagents ? `Subagents ${subagents}` : "Subagents", "mods/subagents/subagents.svg")))
         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
         .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()

@@ -12,9 +12,9 @@ const at = (s) => new Date(now - s * 1000).toISOString();
 const say = (type, s, content) => JSON.stringify({ type, timestamp: at(s), message: { content } });
 const tool = (id, name, input) => [{ type: "tool_use", id, name, input }];
 const dirs = {};
-const session = (pid, id) => {
+const session = (pid, id, kind = "interactive") => {
   mkdirSync(join(root, "sessions"), { recursive: true });
-  writeFileSync(join(root, "sessions", `${pid}.json`), JSON.stringify({ sessionId: id, name: `name ${id}`, startedAt: now - 3600e3 }));
+  writeFileSync(join(root, "sessions", `${pid}.json`), JSON.stringify({ sessionId: id, kind, name: `name ${id}`, startedAt: now - 3600e3 }));
   mkdirSync(dirs[id] = join(root, "projects", "a b", id, "subagents"), { recursive: true });
 };
 const agent = (id, name, lines, meta = {}) => {
@@ -23,7 +23,7 @@ const agent = (id, name, lines, meta = {}) => {
 };
 
 try {
-  session(process.pid, "live"); session(999999999, "dead");
+  session(process.pid, "live"); session(process.ppid, "other", "bg"); session(999999999, "dead", "bg");
   const start = say("user", 60, "\n<pasted_content id=\"1\">\n<hc from=\"t1\">Do it</hc>");
   agent("live", "running", [start, say("user", 59, "<system-reminder>\nnoise\n\nmore</system-reminder>"), say("user", 58, [{ type: "text", text: null }]), say("assistant", 50, tool("t1", "Read", { file_path: "/x" })), say("user", 49, [{ type: "tool_result", tool_use_id: "t1", content: "nope", is_error: true }]),
     say("assistant", 40, tool("t2", "Bash", { command: "sleep 9", description: "Wait \"a bit\"" })), '{"type":"assistant","half wri']);
@@ -32,23 +32,36 @@ try {
   agent("live", "long-done", [say("user", 5000, "Do it"), say("assistant", 4000, "ok")], { finished: true });
   agent("live", "before-resume", [say("user", 9000, "Do it"), say("assistant", 8000, tool("t1", "Read", { file_path: "/x" }))]);
   agent("live", "silent", [say("user", 3000, "Do it"), say("assistant", 2000, tool("t1", "Read", { file_path: "/x" }))]);
+  agent("other", "elsewhere", [start]);
   agent("dead", "orphan", [start]);
 
-  // A stand-in `hc`: one Claude helper, one other agent, one ordinary terminal.
+  // A stand-in `hc`: one Claude helper, one other agent, one of another session, two ordinary terminals.
   mkdirSync(join(root, "bin"));
   const terminal = { state: "live", status: "working", agent: "claude-code" };
-  const listed = { terminals: [{ ...terminal, address: "t8", parent: "t1", name: "helper", template: "reviewer" }, { ...terminal, address: "t9", parent: "t1", status: "done", agent: "pi" }, { ...terminal, address: "t1" }] };
-  writeFileSync(join(root, "bin", "hc"), `#!/bin/sh\ncase "$1 $2" in "ls --json") echo '${JSON.stringify(listed)}';; "get t8") echo '{"foreground":{"pid":${process.pid}}}';; *) echo '{"foreground":null}';; esac\n`);
+  const listed = { terminals: [{ ...terminal, address: "t8", parent: "t1", name: "helper", template: "reviewer" }, { ...terminal, address: "t9", parent: "t1", status: "done", agent: "pi" }, { ...terminal, address: "t7", parent: "t2" }, { ...terminal, address: "t1" }] };
+  writeFileSync(join(root, "bin", "hc"), `#!/bin/sh\ncase "$1 $2" in "ls --json") echo '${JSON.stringify(listed)}';; "get t1"|"get t8") echo '{"foreground":{"pid":${process.pid}}}';; "get t2") echo '{"title":"name other","foreground":{"pid":1,"argv":["claude"]}}';; "get t4") echo '{"title":"name other","foreground":{"pid":1,"argv":["fish"]}}';; "get t3") echo '{"title":"name dead","foreground":{"pid":1,"argv":["claude"]}}';; *) echo '{"foreground":null}';; esac\n`);
   chmodSync(join(root, "bin", "hc"), 0o755);
   writeFileSync(join(root, "projects", "a b", "live.jsonl"), start + "\n");
-  const helpers = scan().filter((a) => a.terminal);
+  const helpers = scan("live", "t1").filter((a) => a.terminal);
   assert.deepEqual(helpers.map((a) => [a.terminal, a.title, a.state, a.type, a.file.split("/").pop()]), [["t8", "helper", "running", "reviewer", "live.jsonl"], ["t9", "t9", "done", "pi", ""]]);
 
-  const found = Object.fromEntries(scan().filter((a) => !a.terminal).map((a) => [a.title, a]));
+  // A background session is found by its name in the terminal's title; a dead one isn't, nor one a shell's leftover title names.
+  const titles = (...args) => scan(...args).map((a) => a.title ?? `session ${a.session}`);
+  assert.deepEqual(titles("live", "t2"), ["session other", "t7", "elsewhere"]);
+  assert.deepEqual(titles("live", "t3"), ["session "]);
+  assert.deepEqual(titles("live", "t4"), ["session "]);
+  assert.deepEqual(titles("past", "t3"), []);
+
+  const found = Object.fromEntries(scan("live", "t1").slice(1).filter((a) => !a.terminal).map((a) => [a.title, a]));
   assert.deepEqual(Object.fromEntries(Object.entries(found).map(([k, a]) => [k, a.state])), { running: "running", done: "done", stopped: "stopped" });
-  const { session: name, type, model, step, started } = found.running;
-  assert.deepEqual({ name, type, model, step }, { name: "name live", type: "Explore", model: "haiku", step: 'Bash Wait "a bit"' });
+  const { type, model, step, started } = found.running;
+  assert.deepEqual({ type, model, step }, { type: "Explore", model: "haiku", step: 'Bash Wait "a bit"' });
   assert.ok(Math.abs(started - (now - 60e3)) < 1001);
+
+  // History: this session only, nothing still "running".
+  const past = Object.fromEntries(scan("past", "t1").map((a) => [a.title, a]));
+  assert.deepEqual(Object.fromEntries(Object.entries(past).map(([k, a]) => [k, a.state])),
+    { running: "stopped", done: "done", stopped: "stopped", "long-done": "done", "before-resume": "stopped", silent: "stopped" });
 
   assert.deepEqual(scan("show", found.running.file), [
     { kind: "text", who: "user", text: "Do it" },

@@ -1,19 +1,22 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
-import { exec, appHome, theme, window, props, run } from "herdr";
+import { focused, exec, appHome, theme, window, props, run } from "herdr";
 
 const SCAN = `${appHome()}/mods/subagents/scan.sh`;
 const lines = (text) => text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
 const scan = async (...args) => lines((await exec("sh", [SCAN, ...args])).stdout);
 
+// The terminal in use; a shown replacement or an agent block counts.
+const target = () => { const f = focused(); return f?.shown ?? f?.terminal ?? f?.agent ?? null; };
+
 function elapsed(from, to) {
   const s = Math.max(0, Math.round((to - from) / 1000));
-  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`;
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : s < 86400 ? `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m` : `${Math.floor(s / 86400)}d ${Math.floor(s / 3600) % 24}h`;
 }
 
 export default class Subagents extends View {
   init(_props, cx) {
-    this.agents = []; this.steps = []; this.open = null; this.loaded = null; this.follow = true;
+    this.agents = []; this.past = []; this.pastAt = 0; this.steps = []; this.open = null; this.loaded = null; this.follow = true;
     this.scroll = ScrollHandle.new();
     this.refresh(cx);
     cx.timer.every(1500, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
@@ -25,7 +28,14 @@ export default class Subagents extends View {
     cx.spawn(async (cx) => {
       try {
         const rank = (a) => (a.state === "running" ? 0 : 1);
-        this.agents = (await scan()).sort((a, b) => rank(a) - rank(b) || b.started - a.started);
+        // History costs more to read and rarely changes: once a minute.
+        this.terminal = target() ?? this.terminal;
+        const [{ session }, ...live] = await scan("live", this.terminal ?? "");
+        if (session !== this.session) { this.session = session; this.pastAt = 0; this.past = []; this.agents = []; this.picked = null; this.show(null); }
+        if (Date.now() - this.pastAt > 60e3) { this.past = await scan("past", this.terminal ?? ""); this.pastAt = Date.now(); }
+        // By name: Claude moves a session's folder when it enters a worktree.
+        const name = (a) => a.file.split("/").pop(), listed = new Set(live.map(name));
+        this.agents = [...live, ...this.past.filter((a) => !listed.has(name(a)))].sort((a, b) => rank(a) - rank(b) || b.started - a.started);
         this.error = null;
         // Move on to the newest running one, unless the user picked this one or it's still going.
         const open = this.agents.find((a) => a.file === this.open);
@@ -103,10 +113,10 @@ export default class Subagents extends View {
     const t = theme(), bare = props()?.bare === true, now = Date.now();
     const running = this.agents.filter((a) => a.state === "running").length;
     const shown = this.agents.find((a) => a.file === this.open);
-    const about = (a) => [a.type, a.model, a.session, a.terminal && `terminal ${a.terminal}`].filter(Boolean).join(" · ");
+    const about = (a) => [a.type, a.model, a.terminal && `terminal ${a.terminal}`].filter(Boolean).join(" · ");
     const rows = this.agents.map((a) => ({ id: a.terminal ?? a.file, state: a.state, title: a.title, on: Boolean(a.file) && a.file === this.open,
       time: a.started ? elapsed(a.started, a.state === "running" ? now : a.updated) : "",
-      detail: a.state === "running" && a.step ? a.step : `${a.state} · ${about(a)}`, pick: (cx) => this.pick(a, cx) }));
+      detail: a.state === "running" && a.step ? a.step : [a.state, a.state !== "running" && a.updated && `${elapsed(a.updated, now).split(" ")[0]} ago`, about(a)].filter(Boolean).join(" · "), pick: (cx) => this.pick(a, cx) }));
     return v_flex().id("subagents").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(12.5)
       .when(!bare, (el) => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
@@ -114,7 +124,7 @@ export default class Subagents extends View {
         .when(running > 0, (e) => e.child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${running} running`))))
       .child(v_flex().id("subagent-list").flex_none().max_h(240).overflow_y_scroll().p(6).border_b(1).border_color(t.border)
         .children(rows.map((r) => this.row(r, t)))
-        .when(!rows.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || "No subagents running"))))
+        .when(!rows.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.pastAt ? "No subagents in this session" : "Loading…")))))
       .when(Boolean(shown), (e) => e.child(div().flex_none().px(14).py(7).truncate().text_size(11).text_color(t.dim)
         .child(about(shown))))
       .child(v_flex().id("subagent-steps").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.scroll).px(14).pb(14).gap(7)

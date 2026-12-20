@@ -45,11 +45,11 @@ stow --no-folding fish tmux git kitty ghostty herdr starship fastfetch zed vscod
 panel lists every direct subfolder repo with changes; Commit acts on the open file's repo.
 Inside a repo it works like the stock panel.
 
-**`mods/my-tabs`** is the tab bar plus a "Subagents N" button, top right, shown while any
-run. **`mods/subagents`** is the panel it opens: Claude subagents from every open session
-(running, or finished in the last 10 minutes) and agents started with `hc run`, with the
-selected one's steps as live text. One that writes nothing for 30 minutes is taken for dead
-and hidden. Only a non-Claude `hc` agent opens as a terminal instead. `scan.sh` (needs `jq`) reads the
+**`mods/my-tabs`** is the tab bar plus a "Subagents" button, top right, with a count while any
+run. **`mods/subagents`** is the panel it opens, for the Claude session in the focused
+terminal: its subagents (the 50 latest) and the live agents it started with `hc run`, with
+the selected one's steps as live text. One that writes nothing for 30 minutes is taken
+for dead and listed as stopped. Only a non-Claude `hc` agent opens as a terminal instead. `scan.sh` (needs `jq`) reads the
 subagents from Claude's own undocumented files in `~/.claude`; if a Claude update empties
 the list, look there first.
 
