@@ -33,6 +33,7 @@ For features and big changes, not small edits: name the outcome it moves (metric
 
 - Small changes (tweak, rename, config value, one-line fix): reading the diff is enough. No tests, build, or lint.
 - Big changes (features, refactors, cross-file or shared logic): run checks once, when the batch is done. Not after every edit.
+- Test harnesses you write: before calling a failure a product bug, rule out the harness. Check the assertion against a known-good run and confirm what it waits on (e.g. "queued" is not "done", a counter may only update in batches).
 
 ### Search before building
 

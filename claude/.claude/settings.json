@@ -24,6 +24,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "aws agent-toolkit update-skill --hook --agent claude-code --no-cli-auto-prompt || true",
+            "timeout": 60
+          }
+        ]
       }
     ],
     "Notification": [
@@ -46,6 +56,17 @@
             "type": "command",
             "command": "~/.claude/lamp-signal.py ask",
             "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/skills/redacto-pr-preflight/scripts/preflight.py --hook",
+            "timeout": 60,
+            "statusMessage": "Redacto PR preflight"
           }
         ]
       }
@@ -94,7 +115,8 @@
     "swift-lsp@claude-plugins-official": true,
     "typescript-lsp@claude-plugins-official": true,
     "tech-resume-optimizer@synced": false,
-    "humanizer@synced": false
+    "humanizer@synced": false,
+    "pr-review-toolkit@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "ponytail": {
@@ -104,10 +126,14 @@
       }
     }
   },
+  "outputStyle": "Concise",
   "feedbackDrafts": "off",
   "effortLevel": "high",
   "modelSettings": {
     "claude-fable-5-1": {
+      "effortLevel": "high"
+    },
+    "claude-opus-5-5": {
       "effortLevel": "high"
     }
   },
@@ -127,7 +153,25 @@
   "verbose": false,
   "preferredNotifChannel": "ghostty",
   "switchModelsOnFlag": false,
-  "remoteControlAtStartup": false,
   "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": true
+  "agentPushNotifEnabled": true,
+  "autoMode": {
+    "environment": [
+      "### Org-wide",
+      "**Repository visibility**: not queryable (no remotes configured in this repo — empty checkout)",
+      "**Secrets management**: not found",
+      "**Default / protected branches**: unknown — origin/HEAD unset, no remotes",
+      "**Network posture**: not found",
+      "**Host containment**: not found",
+      "**Source control**: no remotes configured for this repo",
+      "**Sensitive data locations & audiences**: any file or store holding personal data, confidential business data, credentials, regulated data or similarly sensitive material; share only with an audience the user named for that data",
+      "**Sensitive remote targets**: any namespace, host or container whose name has prod or production as a whole word or name segment",
+      "**Protected deployment namespaces / environments**: not found",
+      "**Protected IaC scopes**: IAM, RBAC, networking, quota and node pools, and anything whose name or tag has prod or production as a whole word or name segment",
+      "### User-specific",
+      "**Primary use of Claude Code**: general-purpose coding assistant (personal/hobby use, per Claude Max subscription)",
+      "**Trusted repo**: none — this repo (/Users/aryank/Projects) has no tracked files and no git remotes configured"
+    ]
+  },
+  "remoteControlAtStartup": true
 }
