@@ -7,48 +7,59 @@
 // custom settings, run `zed: open default settings` from the
 // command palette (cmd-shift-p / ctrl-shift-p)
 {
-  "diff_view_style": "unified",
+  "vim_mode": true,
+  "telemetry": {
+    "diagnostics": false,
+    "metrics": false,
+  },
+  "minimap": {
+    "show": "never",
+  },
+  "format_on_save": "on",
+  "diff_view_style": "split",
   "outline_panel": {
-    "dock": "left"
+    "dock": "left",
   },
   "collaboration_panel": {
-    "dock": "left"
+    "dock": "left",
   },
   "agent_servers": {
     "opencode": {
       "default_config_options": {
         "effort": "max",
-        "model": "opencode/big-pickle"
+        "model": "opencode/big-pickle",
       },
-      "type": "registry"
+      "type": "registry",
     },
     "codex-acp": {
-      "type": "registry"
+      "type": "registry",
     },
     "claude-acp": {
       "default_config_options": {
         "mode": "dontAsk",
         "effort": "max",
-        "model": "opus[1m]"
+        "model": "opus[1m]",
       },
-      "type": "registry"
-    }
+      "type": "registry",
+    },
   },
   "window_decorations": "server",
   "use_system_window_tabs": false,
   "git_panel": {
     "file_icons": true,
     "status_style": "label_color",
-    "dock": "left"
+    "dock": "left",
   },
   "project_panel": {
     "dock": "left",
-    "hide_gitignore": false
+    "hide_gitignore": false,
   },
   "title_bar": {
-    "show_branch_status_icon": true
+    "show_branch_status_icon": true,
   },
   "agent": {
+    "button": false,
+    "enabled": false,
     "dock": "right",
     "default_model": {
       "effort": "medium",
@@ -58,19 +69,23 @@
     },
   },
   "icon_theme": "JetBrains New UI Icons (Dark)",
-  "buffer_font_family": "JetBrainsMono Nerd Font",
+  "buffer_font_family": "Paper Mono",
   "buffer_font_features": { "cv01": 7 },
-  "buffer_font_size": 14,
+  "buffer_font_size": 13.0,
   "buffer_line_height": "comfortable",
-  "ui_font_family": "Adwaita Sans",
+  // "ui_font_family": "Adwaita Sans",
   "ui_font_size": 15,
   "theme": {
     "mode": "system",
     "light": "One Light",
-    "dark": "GitHub Dark",
+    "dark": "Ayu Dark",
   },
   "border_size": 3,
-  "autosave": "on_focus_change",
+  "autosave": {
+    "after_delay": {
+      "milliseconds": 1000,
+    },
+  },
   "base_keymap": "VSCode",
   // "centered_layout": { "left_padding": 2, "right_padding": 2 },
   "edit_predictions": {
@@ -116,6 +131,7 @@
     "background_coloring": "disabled",
   },
   "terminal": {
+    "font_size": 14.0,
     "font_family": "JetBrainsMono Nerd Font",
     "alternate_scroll": "off",
     "blinking": "terminal_controlled",
