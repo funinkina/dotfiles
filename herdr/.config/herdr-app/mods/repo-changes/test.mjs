@@ -36,8 +36,8 @@ try {
   assert.deepEqual(tokens('f("//x") // y', "a.ts"), [["f", "ansi4"], ["(", null], ['"//x"', "ansi2"], [") ", null], ["// y", "muted"]]);
   assert.deepEqual(tokens('"k": "#v"', "a.yaml"), [['"k"', "ansi4"], [": ", null], ['"#v"', "ansi2"]]);
 
-  const open = async (path, root = top, range) => {
-    fake.file = { root, path, on: null, range };
+  const open = async (path, root = top, range, changes) => {
+    fake.file = { root, path, on: null, range, changes };
     const tab = fake.tab = new FileTab(); let work;
     tab.init({}, { notify() {}, timer: { every() {} }, spawn(run) { work = run(this); } }); await work;
     return tab.code?.text ?? tab.rows.map((r) => r.kind + r.text);
@@ -84,6 +84,15 @@ try {
   tab.follow("../b%20c.md#part", cx); await fake.work;
   assert.deepEqual(fake.opened.props.diff, { root: top, path: "b c.md", on: null });
   await open("edited"); assert.equal(fake.tab.pieces, null);
+  // From the Git Panel: a new one rendered, untracked, staged or in a commit; an edited one as its changes.
+  const shows = async (...how) => { await open("docs/a.md", top, ...how); return [fake.tab.rendered, fake.tab.pieces?.length]; };
+  assert.deepEqual(await shows(undefined, true), [true, 3]);
+  git("add", "docs/a.md"); assert.deepEqual(await shows(undefined, true), [true, 3]);
+  const before = head(); git("commit", "-qm", "docs"); const added = head();
+  writeFileSync(join(top, "docs/a.md"), "[x](#end)\n\nmore\n"); // the commit's text shows, not this
+  assert.deepEqual(await shows({ from: before, to: added }), [true, 3]);
+  assert.deepEqual(await shows(undefined, true), [false, 1]);
+  git("commit", "-qam", "edit"); assert.deepEqual(await shows({ from: added, to: head() }), [false, 1]);
   // A click on its path in a terminal: from the repo's top. One that isn't there is left to Herdr.
   const click = (path) => handleLink({ link: { kind: "file", path } });
   assert.equal(await click(join(top, "docs/a.md")), "handled");

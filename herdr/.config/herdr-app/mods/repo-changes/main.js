@@ -227,8 +227,8 @@ var FileTab = class extends View {
     this.scroll = VirtualListScrollHandle.new();
     this.page = ScrollHandle.new();
     if (!this.file) return;
-    this.markdown = isMarkdown(this.file.path) && !this.file.range;
-    this.rendered = !this.file.changes;
+    this.markdown = isMarkdown(this.file.path);
+    this.rendered = !this.file.changes && !this.file.range;
     this.refresh(cx);
     if (this.file.range) return;
     cx.timer.every(3e3, (cx2) => {
@@ -253,7 +253,12 @@ var FileTab = class extends View {
           if (status.code === 0) found = (await changed(root, on, { status })).files.find((f) => f.path === path) ?? null;
           if (found) lines = await diffOf(found, on);
         }
-        const text2 = !found || this.markdown ? await readTextFile(`${root}/${path}`, { on }).catch(() => null) : null;
+        if (this.text === void 0 && lines[0]?.startsWith("@@ -0,0 ")) this.rendered = true;
+        let text2 = null;
+        if (range) {
+          const r = this.markdown ? await exec2("git", [...READ, "show", `${range.to}:${path}`], { cwd: root, on }).catch(() => null) : null;
+          if (r?.code === 0) text2 = r.stdout;
+        } else if (!found || this.markdown) text2 = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
         if (this.markdown && text2 !== null && !text2.includes("\0")) doc = text2.length > 4e5 ? text2.slice(0, 4e5) + "\n\n… (file truncated)" : text2;
         if (!found) {
           code = text2;

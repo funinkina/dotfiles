@@ -171,8 +171,8 @@ export default class FileTab extends View {
     this.file = props()?.diff; this.rows = []; this.longest = 0; this.gutterChars = 4;
     this.scroll = VirtualListScrollHandle.new(); this.page = ScrollHandle.new();
     if (!this.file) return;
-    this.markdown = isMarkdown(this.file.path) && !this.file.range;
-    this.rendered = !this.file.changes;
+    this.markdown = isMarkdown(this.file.path);
+    this.rendered = !this.file.changes && !this.file.range;
     this.refresh(cx);
     if (this.file.range) return; // commits don't change
     cx.timer.every(3000, cx => { if (window()?.active !== false && this.shown()) this.refresh(cx); });
@@ -197,7 +197,13 @@ export default class FileTab extends View {
           if (status.code === 0) found = (await changed(root, on, { status })).files.find(f => f.path === path) ?? null;
           if (found) lines = await diffOf(found, on);
         }
-        const text = !found || this.markdown ? await readTextFile(`${root}/${path}`, { on }).catch(() => null) : null;
+        // A new file has nothing to compare: rendered first.
+        if (this.text === undefined && lines[0]?.startsWith("@@ -0,0 ")) this.rendered = true;
+        let text = null;
+        if (range) {
+          const r = this.markdown ? await exec("git", [...READ, "show", `${range.to}:${path}`], { cwd: root, on }).catch(() => null) : null;
+          if (r?.code === 0) text = r.stdout;
+        } else if (!found || this.markdown) text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
         if (this.markdown && text !== null && !text.includes("\0")) doc = text.length > 400000 ? text.slice(0, 400000) + "\n\n… (file truncated)" : text;
         if (!found) {
           code = text;

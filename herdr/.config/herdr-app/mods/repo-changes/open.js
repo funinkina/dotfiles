@@ -1,7 +1,7 @@
 // Opens a file in a tab of its own (main.js), or goes back to the tab it has. Bundled into the
 // mods that open files. `range` { from, to, title }: how it changed between two commits, and
 // not since the last one; `from` null: from nothing. `changes`: Markdown as its changes first, not
-// rendered; such a tab is apart from the rendered one.
+// rendered, unless the file is new; such a tab is apart from the rendered one.
 import { spaces, shared, setShared, run, exec, notify } from "herdr";
 import { isMarkdown } from "./src/markdown.js";
 
