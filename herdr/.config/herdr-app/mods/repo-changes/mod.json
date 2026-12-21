@@ -5,5 +5,5 @@
     "name": "changes",
     "version": "0.1.21"
   },
-  "link_handlers": [{ "kind": "file", "pattern": "(?i)\\.(md|markdown|mdx)$" }]
+  "link_handlers": [{ "kind": "file", "pattern": "(?i)\\.(md|markdown|mdx|xlsx|xlsm)$" }]
 }

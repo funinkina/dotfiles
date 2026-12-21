@@ -2,24 +2,29 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const top = realpathSync(mkdtempSync(join(tmpdir(), "repo-changes-")));
 const git = (...args) => execFileSync("git", ["-C", top, ...args]);
 globalThis.fake = {
+  clicks: [], drawn: [],
   window: () => ({ active: true }), props: () => ({ diff: fake.file }), theme: () => ({}), settings: () => ({}), spaces: () => [], panes: () => [], appHome: () => join(top, "app"), shared: () => null, setShared() {}, run() {}, notify({ body }) { throw new Error(body); },
   readTextFile: async (path) => readFileSync(path, "utf8"),
   exec: (cmd, args, { cwd } = {}) => cmd === "herdr-app" ? (fake.opened = JSON.parse(args[2]), { code: 0, stdout: '{"tab":"x"}' }) : new Promise((done) => execFile(cmd, args, { cwd }, (e, stdout, stderr) => done({ code: e ? e.code : 0, stdout, stderr }))),
 };
 const stubs = {
-  "gpui-kit": "export class View {} export const div = null, image = null;",
-  "gpui-base": `export const v_flex = null, h_flex = null, Editor = null, Scrollbar = null, TextView = null, v_virtual_list = null;
+  // Elements that take any call, and note what was drawn and what a click does.
+  "gpui-kit": `export class View {} export const image = null;
+    const el = new Proxy({}, { get: (_, name) => (...args) => { if (name === "when" && args[0]) args[1](el); if (name === "on_click") { if (fake.inList) throw new Error("no handlers in a list's rows"); fake.clicks.push(args[0]); } if (name === "on_item_click") fake.item = args[0]; if (name === "on_mouse_down") fake.press = args[1]; if (name === "child" && typeof args[0] === "string") fake.drawn.push(args[0]); return el; } });
+    export const div = () => el;`,
+  "gpui-base": `import { div } from "gpui-kit"; export const v_flex = div, h_flex = div, Scrollbar = div(), Editor = null, TextView = null;
+    export const v_virtual_list = (_id, count, sizes, key, render) => { if (sizes.length !== count) throw new Error("sizes"); if (count) key(0); fake.inList = true; render({ start: 0, end: count }); fake.inList = false; return div(); };
     export const ScrollHandle = { new: () => ({ scroll_to_item(i) { fake.page = i; } }) };
     export const VirtualListScrollHandle = { new: () => ({ at: [], scroll_to_item(i) { this.at.push(i); } }) };
     export const EditorState = { new: (o) => ({ text: o.value, release() {} }) };`,
-  herdr: Object.keys(fake).map((k) => `export const ${k} = (...a) => fake.${k}(...a);`).join("\n"),
+  herdr: Object.keys(fake).filter((k) => typeof fake[k] === "function").map((k) => `export const ${k} = (...a) => fake.${k}(...a);`).join("\n"),
 };
 registerHooks({
   resolve: (name, ctx, next) => (name in stubs ? { url: `stub:${name}`, shortCircuit: true } : next(name, ctx)),
@@ -98,6 +103,58 @@ try {
   assert.equal(await click(join(top, "docs/a.md")), "handled");
   assert.deepEqual(fake.opened.props.diff, { root: top, path: "docs/a.md", on: null });
   assert.deepEqual([await click(join(top, "docs/none.md")), await click(null)], ["pass", "pass"]);
+
+  // A spreadsheet: its cells as Excel shows them, another sheet on a click, and as it was in a commit.
+  mkdirSync(join(top, "app/mods"), { recursive: true }); symlinkSync(import.meta.dirname, join(top, "app/mods/repo-changes"));
+  const workbook = (word) => execFileSync("python3", ["-c", `
+import sys, zipfile
+z, ns = zipfile.ZipFile(sys.argv[1], "w"), 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+z.writestr("xl/workbook.xml", f'<workbook {ns} xmlns:r="{rel}"><sheets><sheet name="One" r:id="a"/><sheet name="Secret" state="hidden" r:id="b"/><sheet name="Two" r:id="b"/></sheets></workbook>')
+z.writestr("xl/_rels/workbook.xml.rels", f'<Relationships><Relationship Id="a" Type="{rel}/worksheet" Target="worksheets/s1.xml"/><Relationship Id="b" Type="{rel}/worksheet" Target="/xl/worksheets/s2.xml"/></Relationships>')
+z.writestr("xl/sharedStrings.xml", f'<sst {ns}><si><r><t>Hel</t></r><r><t>lo</t></r></si></sst>')
+z.writestr("xl/styles.xml", f'<styleSheet {ns}><fonts><font/><font><b/><color rgb="FF000000"/></font></fonts><fills><fill><patternFill/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/></patternFill></fill></fills><borders><border/><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"><color rgb="FFBFBFBF"/></bottom></border></borders><cellXfs><xf/><xf numFmtId="4" fontId="1" fillId="1" borderId="1"/></cellXfs></styleSheet>')
+z.writestr("xl/worksheets/s1.xml", f'<worksheet {ns}><sheetViews><sheetView><pane ySplit="1" state="frozen"/></sheetView></sheetViews><cols><col min="3" max="3" width="20" hidden="1"/></cols><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>{sys.argv[2]}</t></is></c></row><row r="3"><c r="A3" s="1"><v>1234.5</v></c><c r="B3"><f>A3*2</f></c><c r="D3" t="b"><v>1</v></c></row></sheetData><mergeCells><mergeCell ref="A5:B6"/></mergeCells></worksheet>')
+z.writestr("xl/worksheets/s2.xml", f'<worksheet {ns}><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>')
+z.close()`, join(top, "b.xlsx"), word]);
+  workbook("old"); git("add", "b.xlsx"); git("commit", "-qm", "book"); const old = head(); workbook("now");
+  const cells = (s) => s.rows.slice(0, s.rows.findLastIndex((r) => r.cells.length) + 1).map((r) => [r.r, ...r.cells.map((c) => c.t)]);
+  await open("b.xlsx"); const book = fake.tab;
+  assert.deepEqual([book.sheet.names, cells(book.sheet), book.sheet.frozen], [["One", "Two"], [[1, "Hello", "now"], [2], [3, "1,234.50", "=A3*2", "TRUE"]], 1]);
+  assert.deepEqual([book.sheet.rows.length, book.sheet.widths.length], [60, 26]);
+  fake.settings = () => ({ font_size: 13 });
+  const draw = () => { fake.clicks = []; fake.drawn = []; book.render(); return fake.drawn; };
+  assert.deepEqual(draw().filter((x) => ["A", "B", "C", "D", "Z", "1", "3", "Hello", "1,234.50", "One", "Two"].includes(x)), ["A", "B", "D", "Z", "Hello", "1", "1,234.50", "3", "One", "Two"]); // C is hidden
+  let work; const ui = { notify() {}, spawn(run) { work = run(ui); } };
+  // Columns: 46 for the numbers, then 71 (A, B: 9 wide), C hidden, D.
+  const press = (x, click) => { fake.press({ local_position: { x } }); click(); return ["ABCD"[book.cell.c] + book.cell.r, book.cell.t, book.cell.f]; };
+  assert.deepEqual(press(130, () => fake.item("3", ui)), ["B3", "=A3*2", "=A3*2"]);
+  assert.deepEqual(press(50, () => fake.clicks[0]({}, ui)), ["A1", "Hello", undefined]); // the frozen row
+  assert.deepEqual(press(200, () => fake.item("3", ui)), ["D3", "TRUE", undefined]);
+  assert.deepEqual(press(20, () => fake.item("3", ui)), ["D3", "TRUE", undefined]); // on the row's number: nothing
+  fake.settings = () => ({ font_size: 13, zoom: 2 }); assert.equal(press(260, () => fake.item("3", ui))[0], "B3");
+  assert.ok(draw().includes("B3"));
+  fake.clicks.at(-1)({}, ui); await work; assert.deepEqual([cells(book.sheet), book.cell], [[[1, "7"]], null]);
+  const same = book.sheet; book.refresh(ui); await work; assert.equal(book.sheet, same); // unchanged: kept
+  await open("b.xlsx", top, { from: null, to: old }); assert.equal(fake.tab.sheet.rows[0].cells[1].t, "old");
+  writeFileSync(join(top, "bad.xlsx"), "no"); assert.match((await open("bad.xlsx"))[0], /isn't a readable/);
+  assert.match((await open("none.xlsx"))[0], /gone/);
+
+  // Odd cells don't stop the rest, and long text runs past the last column with anything in it.
+  const odd = JSON.parse(execFileSync("python3", ["-c", `
+import io, json, sys, zipfile
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import sheet
+f = io.BytesIO(open(sys.argv[2], "rb").read()); a, out = zipfile.ZipFile(f), io.BytesIO()
+with zipfile.ZipFile(out, "w") as b:
+    for n in a.namelist():
+        x = a.read(n).decode()
+        if n.endswith("s1.xml"): x = x.replace("<v>0</v>", "<v>99</v>").replace("<v>1234.5</v>", "<v>nan</v>").replace(">now<", ">" + "long " * 20 + "<").replace("A5:B6", "A4:B6").replace("</sheetData>", '<row r="4"><c r="A4" s="2"><v>1e10</v></c><c r="B4" s="2"/></row><row r="5"/><row r="6"/></sheetData>')
+        b.writestr(n, x.replace("</cellXfs>", '<xf numFmtId="14" borderId="1"/></cellXfs>'))
+print(json.dumps(sheet.sheet(out, 0)))`, import.meta.dirname, join(top, "b.xlsx")]).toString());
+  assert.deepEqual(cells(odd).map((r) => r.map((x) => String(x).trim())), [["1", "", ("long ".repeat(20)).trim()], ["2"], ["3", "nan", "=A3*2", "TRUE"], ["4", "1e10"], ["5", ""], ["6", ""]]);
+  assert.deepEqual([3, 4, 5].map((i) => [...new Set(odd.rows[i].cells[0].e)].sort().join("")), ["lrt", "lr", "blr"]);
+  assert.ok(odd.rows[0].cells[1].n > 8); assert.equal(odd.rows[3].cells[0].n, 2);
 
   // All of the file, opened a little above its first change; one too long has only its hunks.
   const long = (n, at) => Array.from({ length: n }, (_, i) => (at.includes(i) ? "new" : `l${i}`)).join("\n") + "\n";

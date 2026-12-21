@@ -59,7 +59,9 @@ changed parts over 20,000 lines). Markdown opens rendered, with a switch to its 
 the Files panel or by Cmd-clicking its path in a terminal (`link.js`, chosen by `"link_handlers"` in
 `repos.json`); the Git Panel opens its changes first, unless the file is new. Pictures load through links in
 `~/.config/herdr-app/markdown-pictures`. `open.js` there is bundled into both panels: rebuild all three
-after changing it (here `src/link.js` too, with `--outdir=.`).
+after changing it (here `src/link.js` too, with `--outdir=.`). Spreadsheets (`.xlsx`, `.xlsm`) open as a grid, light as in Excel in
+any theme: `sheet.py` reads them with Python alone (`python3 sheet_test.py` checks its number formats). It shows up to 5,000 rows, no charts or
+pictures, and the formula itself where no result was saved.
 
 Edit `src/` in `repo-changes`, `file-explorer` or `git-panel`, then rebuild `main.js` from the mod's folder:
 

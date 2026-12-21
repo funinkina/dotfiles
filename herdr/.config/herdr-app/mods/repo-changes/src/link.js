@@ -1,4 +1,4 @@
-// Cmd-click on a Markdown file's path in a terminal: opens it in a tab, rendered. Anything this
+// Cmd-click on the path of a Markdown file or a spreadsheet in a terminal: opens it in a tab, rendered. Anything this
 // can't open goes on to Herdr's own opener.
 import { exec } from "herdr";
 import { openFile } from "../open.js";

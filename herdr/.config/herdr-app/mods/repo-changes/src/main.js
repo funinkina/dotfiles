@@ -1,11 +1,12 @@
 // A file in a tab of its own: all of it, with its changes marked when it has any, or Markdown
-// rendered. `file-explorer`, `git-panel` and link.js open them (open.js), with props
-// { diff: { root, path, on, range?, changes? } }.
+// rendered, or a spreadsheet as a grid. `file-explorer`, `git-panel` and link.js open them
+// (open.js), with props { diff: { root, path, on, range?, changes? } }.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Scrollbar, ScrollHandle, TextView, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { spaces, panes, appHome, exec, readTextFile, theme, settings, window, props } from "herdr";
 import { openFile } from "../open.js";
 import { decode, isMarkdown, pieces } from "./markdown.js";
+import { drawSheet, isSheet, readSheet } from "./sheet.js";
 
 const nameOf = (root) => root.split("/").pop();
 
@@ -169,7 +170,7 @@ async function linkPictures(list, dir) {
 export default class FileTab extends View {
   init(_props, cx) {
     this.file = props()?.diff; this.rows = []; this.longest = 0; this.gutterChars = 4;
-    this.scroll = VirtualListScrollHandle.new(); this.page = ScrollHandle.new();
+    this.scroll = VirtualListScrollHandle.new(); this.page = ScrollHandle.new(); this.at = 0;
     if (!this.file) return;
     this.markdown = isMarkdown(this.file.path);
     this.rendered = !this.file.changes && !this.file.range;
@@ -184,9 +185,28 @@ export default class FileTab extends View {
     return panes().some(p => p.mod === "repo-changes" && p.tab === tab);
   }
 
+  // The sheet in front, again if another was asked for meanwhile.
+  refreshSheet(cx) {
+    cx.spawn(async cx => {
+      let at, next = null, error = null;
+      do {
+        at = this.at;
+        try { next = await readSheet(this.file, at, this.sheet?.at === at ? this.sheet.stamp : ""); error = null; }
+        catch (e) { error = String(e?.message ?? e); }
+      } while (at !== this.at);
+      this.loading = false;
+      if (!next && error === this.error) return;
+      if (next && next.at !== this.sheet?.at) { this.cell = null; this.scroll.scroll_to_item(0); }
+      this.error = error; this.sheet = error ? null : next ?? this.sheet; this.at = this.sheet?.at ?? at;
+      this.setLines(error ? [`Cannot show this spreadsheet: ${error}`] : []);
+      cx.notify();
+    });
+  }
+
   refresh(cx) {
     if (this.loading) return;
     this.loading = true;
+    if (isSheet(this.file.path)) return this.refreshSheet(cx);
     cx.spawn(async cx => {
       const { root, path, on, range } = this.file;
       let lines = [], code = null, found = null, doc = null;
@@ -305,7 +325,8 @@ export default class FileTab extends View {
         .child(div().flex_none().text_color(t.dim).child(range ? `${nameOf(root)} @ ${range.title}` : nameOf(root))).child(div().flex_1().min_w(0).truncate().child(path))
         .when(f?.add > 0, (e) => e.child(div().text_color(t.ansi2).child(`+${f.add}`))).when(f?.del > 0, (e) => e.child(div().text_color(t.ansi1).child(`−${f.del}`)))
         .when(this.pieces, (e) => e.child(this.switcher(t))))
-      .child(this.pieces && this.rendered ? this.renderPage(t, size) : this.code ? Editor.new(this.code).font_family(settings().font_family).text_size(size).flex_1().min_h(0)
+      .child(this.sheet ? drawSheet(this.sheet, size, this.scroll, this.cell, (cell, cx) => { this.cell = cell; cx.notify(); }, (at, cx) => { this.at = at; this.refresh(cx); })
+        : this.pieces && this.rendered ? this.renderPage(t, size) : this.code ? Editor.new(this.code).font_family(settings().font_family).text_size(size).flex_1().min_h(0)
         : div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(Math.max(300, (this.longest + 1) * charWidth(size) + this.gutter(size) + 44)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
