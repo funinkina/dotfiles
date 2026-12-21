@@ -704,7 +704,7 @@ class SpaceList {
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
           // What its folded agents would have said.
-          .when(closed && ["blocked", "working", "done"].includes(w.status), el => el.child(mark(t, w.status, true)))
+          .when(closed && ["blocked", "working", "done"].includes(w.status), el => el.child(mark(t, w.status)))
           .child(rowButton(t, `space-tab-${w.id}`, "plus", "New tab here", () => {
             const { cwd } = spaceLocations([w], panes()).locations[0];
             run("tab.new", { space: w.id, ...(cwd ? { folder: cwd } : {}) });
@@ -833,15 +833,18 @@ function end({ pane, tab, program }, name) {
     command: alone ? { name: "tab.close", args: { id: tab, confirmed: true } } : { name: "pane.close", args: { pane } } } });
 }
 
-function mark(t, status, compact = false) {
-  if (status === "blocked") return h_flex().h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)
-    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child(compact ? "!" : "Needs you");
+function mark(t, status) {
+  if (status === "blocked") return h_flex().h(18).px(4).flex_none().items_center().justify_center().rounded(5)
+    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child("!");
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
   if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
   const dot = div().size(7).rounded_full();
   if (status === "idle") return slot.child(dot.border(1.5).border_color(t.idle ?? t.dim));
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
 }
+
+// A row's status in one column at the list's left edge, under the spaces' arrows, however far in the row starts.
+const gutter = (t, status) => h_flex().absolute().left(3).top(0).h_full().w(14).items_center().justify_center().child(mark(t, status));
 
 // Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
 // each time: several copies of this mod share the store, and none may write over another's click.
@@ -969,10 +972,10 @@ class AgentList {
     const pic = appIcon(a.program, 15, t);
     const title = detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
-    return h_flex().id(`agent-${a.address}`).h(28).pl(indent).pr(8).gap(7).rounded(7).flex_none().items_center()
+    return h_flex().id(`agent-${a.address}`).relative().h(28).pl(indent).pr(8).gap(7).rounded(7).flex_none().items_center()
       .when(a.focused, el => el.bg(t.selected))
       .hover(s => s.bg(t.hover)).cursor_pointer()
-      .tooltip([a.space_name, detail, machine].filter(Boolean).join(" · "))
+      .tooltip([a.status === "blocked" && "Needs you", a.space_name, detail, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -1002,12 +1005,12 @@ class AgentList {
           .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13)))
         .child(rowButton(t, `end-${a.address}`, "file-explorer/trash", "Close", () => end(a, title))))
       .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
-      .child(mark(t, a.status));
+      .child(gutter(t, a.status));
   }
 
   subRow(t, parent, { terminal: k, status, lines }, shown, listed, indent) {
     const pic = appIcon(k.program, 14, t);
-    return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(indent + 20).pr(8).rounded(7).flex_none().items_center()
+    return h_flex().id(`helper-${parent}-${k.address}`).relative().h(26).pl(indent + 20).pr(8).rounded(7).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
       .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
@@ -1015,7 +1018,7 @@ class AgentList {
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
-      .child(mark(t, status));
+      .child(gutter(t, status));
   }
 
   // What SpaceList draws under each space: rows(space, tree), whether the focused agent is there, and the order.
@@ -1062,7 +1065,7 @@ class AgentList {
           .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
           .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
           .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(t.muted).child("•")))
-          .child(mark(t, a.status, true)))];
+          .child(mark(t, a.status)))];
         const kids = helpers.get(a.address);
         const forced = kids.some(k => k.status === "blocked");
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
@@ -1163,8 +1166,7 @@ class PastList {
       })
       .child(image("icons/claude.svg").size(15).flex_none().opacity(0.4))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(s.title))
-      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(age(Date.now() - s.at * 1000)))
-      .child(div().w(14).flex_none()));
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(age(Date.now() - s.at * 1000))));
     if (more > 0) rows.push(h_flex().id(`past-more-${space}`).h(22).pl(indent).pr(8).gap(7).rounded(7).flex_none().items_center()
       .text_size(11.5).text_color(t.dim).cursor_pointer().hover(st => st.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => {
