@@ -46,7 +46,7 @@ registerHooks({
 
 const { default: SpaceAgents } = await import("./main.js");
 globalThis.ran = [];
-let clicks, view;
+let clicks, view, contexts;
 const draw = (past = []) => {
   view = new SpaceAgents();
   view.init(null, {});
@@ -55,9 +55,10 @@ const draw = (past = []) => {
 };
 const again = () => {
   const rows = [];
-  clicks = {};
+  clicks = {}; contexts = [];
   const walk = ({ id, on, kids, click }) => {
     if (click) clicks[id] = click;
+    if (id?.startsWith("context-")) contexts.push(id);
     if (/^(space-(?!agents|fold|tab)|agent-t|helper-t|shell-|past-)/.test(id)) rows.push(id + (on ? "*" : ""));
     for (const kid of kids) if (kid?.node) walk(kid.node);
   };
@@ -68,6 +69,10 @@ const again = () => {
 // Pinned first inside its own space, helpers under their agent only, and one highlight.
 assert.deepEqual(draw(), ["space-a", "agent-t2*", "agent-t1", "helper-t1-t4", "space-b", "agent-t3", "space-empty"]);
 assert.deepEqual(globalThis.order, ["t2", "t1", "t3"]);
+// Only a session with little context left says so.
+view.agents.about = { t1: { full: 59 }, t2: { full: 60 }, t3: { full: 90 } };
+again();
+assert.deepEqual(contexts, ["context-t2", "context-t3"]);
 // A pinned helper keeps a row of its own, so folding its parent can't hide it.
 globalThis.data.agents[3].pinned = true;
 assert.deepEqual(draw().slice(0, 5), ["space-a", "agent-t2*", "agent-t4", "agent-t1", "helper-t1-t4"]);
@@ -108,7 +113,9 @@ assert.deepEqual(draw().filter((id) => id.startsWith("shell-")), ["shell-t9"]);
 globalThis.data.terminals = before;
 draw();
 globalThis.ran = [];
-for (const id of ["end-t7", "end-t9", "end-t8", "space-tab-b"]) press(id);
+for (const id of ["end-t7", "end-t9", "end-t8"]) press(id);
+assert.equal(clicks["space-tab-b"], undefined);
+view.spaces.hovered = "b"; again(); press("space-tab-b"); // its + is there under the pointer
 assert.deepEqual(globalThis.ran.map(([name, args]) => [name, args.command ?? args]), [["tab.close", { id: "one" }], ["pane.close", { pane: "p-t9" }],
   ["overlay", { name: "pane.close", args: { pane: "p-t8" } }], ["tab.new", { space: "b", folder: "/b/x" }]]);
 globalThis.data.panes = [];

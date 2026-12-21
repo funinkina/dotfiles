@@ -55,7 +55,8 @@ Editor mods aren't needed; Open History, Open in Editor and Review branch, which
 GitHub or GitLab for PR and CI status through `gh`/`glab` while it is on screen. The sparkle
 button sends the diff to the AI tool named beside it, only when clicked.
 **`mods/repo-changes`** is the tab a file opens in: the whole file, its changed lines marked (only the
-changed parts over 20,000 lines). Markdown opens rendered, with a switch to its changes or source, from
+changed parts over 20,000 lines). `F7` and `shift-F7` go to the next and previous change, and a click on a
+mark by the scroll bar to that one. Markdown opens rendered, with a switch to its changes or source, from
 the Files panel or by Cmd-clicking its path in a terminal (`link.js`, chosen by `"link_handlers"` in
 `repos.json`); the Git Panel opens its changes first, unless the file is new. Pictures load through links in
 `~/.config/herdr-app/markdown-pictures`. `open.js` there is bundled into both panels: rebuild all three
@@ -73,7 +74,8 @@ npx esbuild@0.25.0 src/main.js --bundle --format=esm --charset=utf8 --target=es2
 `keys.json` holds all of Herdr's shortcuts, the Files panel's included, written for a Mac: on Linux,
 check `cmd-` there before stowing.
 
-**`mods/my-tabs`** is the tab bar plus "Subagents" and "Shells" buttons, top right, with a count while any
+**`mods/my-tabs`** is the tab bar, the count on the Dock icon of the agents waiting for you, `cmd-j` (to the
+one that needs you most; again for the next) and `cmd-shift-j` (back to the agent before), plus "Subagents" and "Shells" buttons, top right, with a count while any
 run. **`mods/subagents`** is the panel each opens (`"part": "shells"` in `repos.json` is the second). Subagents, for the Claude session in the focused
 terminal: its subagents (the 50 latest) and the live agents it started with `hc run`, with
 the selected one's steps as live text. One that writes nothing for 30 minutes is taken
@@ -86,7 +88,8 @@ Claude keeps the output in `/tmp`, so a restart can clear it. Commands that Clau
 
 **`mods/space-agents`** replaces the sidebar's separate Spaces and Agents lists with one:
 each space with its agents indented under it, an agent's helpers under that, then its other terminals.
-A space folds by its arrow, its + makes a tab in it, and the bin closes a terminal (asking first unless
+Under a Claude session's title is what it is doing, asks or said last (`subagents/scan.sh about`). A space
+folds by its arrow, its + (under the pointer) makes a tab in it, and the bin closes a terminal (asking first unless
 it is only a shell). It also draws the row above, with the name and the buttons. `LOGOS` in
 `main.js` gives a space a logo instead of its letter, by name. Below them, dimmed, are the past Claude sessions of the space's folder (a click runs `claude --resume`): those in a
 folder with no space of its own go to the nearest one above, and the home folder shows only its
@@ -101,11 +104,12 @@ Claude session on this machine replies. Fable's comes from Claude's own cache in
 
 **`mods/pane-header`** is the pane header without its hover buttons, plus, for a Claude session, its context and how long the
 prompt cache stays warm. `statusline.sh` saves them per session to `~/.cache/claude-context`; inside
-Herdr it prints only its first row, as the rest is in this header and the sidebar.
+Herdr it prints only the model, PR, agent and a folder other than the one it started in, as the rest is in this header and the sidebar. The sidebar shows a
+session's context too once it is 60% full.
 
 **`mods/system-toast`** (chosen by `"toast"` in `repos.json`) sends an agent's alert, when it finishes
 or needs you while you aren't looking at it, to macOS instead of showing it in the app; a click goes
-to the agent. It needs the app `claude/.claude/make-notifier.sh` builds, and without it alerts are
+to the agent. It says what the agent asks, or said last (`subagents/scan.sh last`). It needs the app `claude/.claude/make-notifier.sh` builds, and without it alerts are
 shown in the app. Herdr's other messages always are.
 
 `herdr-core/templates/reviewer.md` is a Haiku reviewer: `hc run --bg --name review reviewer "<task>"`.

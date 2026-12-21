@@ -613,10 +613,9 @@ class SpaceList {
     });
   }
 
-  // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
-  // branch goes when the name already says it (a worktree is named after its branch),
-  // and master/main go: nearly every space is on one. When the row is full, it
-  // and the name both start from their text's width and give way in proportion.
+  // The branch after the name, unless the name already says it (a worktree is named after its
+  // branch), and how far it is from its remote; the tooltip has the repo too. When the row is full,
+  // it and the name both start from their text's width and give way in proportion.
   gitTail(g, tree, name, t) {
     const raw = g.branch ?? "detached";
     const fullName = name.toLowerCase();
@@ -626,9 +625,7 @@ class SpaceList {
       const text = a.toLowerCase();
       return text === fullName || text === label;
     };
-    const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
-    const repo = tree || same(g.name) ? "" : g.name;
-    const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
+    const where = same(raw) ? "" : raw;
     return h_flex()
       .flex_auto()
       .min_w(where ? SIDE_MIN : 0)
@@ -637,7 +634,8 @@ class SpaceList {
       .items_center()
       .text_size(11.5)
       .text_color(t.dim)
-      .when(Boolean(where), (el) => el.child(div().min_w(0).max_w(110).truncate().tooltip(where).child(where)))
+      .when(Boolean(where), (el) => el.child(h_flex().id(`space-branch-${name}`).min_w(0).max_w(120).gap(5).items_center().tooltip(`${g.name} \u00b7 ${where}`)
+        .when(!tree, (e) => e.child(icon("branch", 11))).child(div().min_w(0).truncate().child(where))))
       .when(g.ahead > 0, (el) => el.child(div().flex_none().child(`\u2191${g.ahead}`)))
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
@@ -649,12 +647,18 @@ class SpaceList {
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .pl(tree ? 20 : 6)
-      .pr(5)
-      .h(28)
+      .pl(tree ? 22 : 8)
+      .pr(8)
+      .h(36)
+      .when(i > 0 && !tree, (el) => el.mt(12))
       .flex_none()
       .justify_center()
-      .rounded(7)
+      .rounded(9)
+      .on_hover((over, cx) => {
+        if (over) this.hovered = w.id;
+        else if (this.hovered === w.id) this.hovered = null;
+        cx.notify();
+      })
       // The focused agent's own row is the highlighted one.
       .when(on && !agentFocused, (el) => el.bg(t.selected))
       .when(!on || agentFocused, (el) => el.hover((s) => s.bg(t.hover)))
@@ -691,24 +695,24 @@ class SpaceList {
       .on_mouse_down("right", () => this.menu(w))
       .child(
         h_flex()
-          .gap(8)
+          .gap(9)
           .items_center()
-          .child(h_flex().id(`space-fold-${w.id}`).w(12).h(20).flex_none().items_center().justify_center().text_color(t.dim).cursor_pointer()
-            .hover(s => s.text_color(t.foreground)).tooltip(closed ? "Unfold" : "Fold")
-            .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.toggle(w.id); cx.notify(); })
-            .child(icon(closed ? "chevron-right" : "chevron-down", 13)))
-          .when(Boolean(tree), el => el.child(h_flex().w(18).flex_none().justify_center().text_color(t.dim).child(icon("branch", 13))))
-          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
-          .when(!tree && !letters, el => el.child(h_flex().w(18).flex_none().items_center().justify_center()
+          .when(Boolean(tree), el => el.child(h_flex().w(20).flex_none().justify_center().text_color(t.dim).child(icon("branch", 13))))
+          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 20, 11)))
+          .when(!tree && !letters, el => el.child(h_flex().w(20).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
           // What its folded agents would have said.
           .when(closed && ["blocked", "working", "done"].includes(w.status), el => el.child(mark(t, w.status)))
-          .child(rowButton(t, `space-tab-${w.id}`, "plus", "New tab here", () => {
+          .when(this.hovered === w.id, el => el.child(rowButton(t, `space-tab-${w.id}`, "plus", "New tab here", () => {
             const { cwd } = spaceLocations([w], panes()).locations[0];
             run("tab.new", { space: w.id, ...(cwd ? { folder: cwd } : {}) });
-          })),
+          })))
+          .child(h_flex().id(`space-fold-${w.id}`).w(14).h(20).flex_none().items_center().justify_center().text_color(t.dim).cursor_pointer()
+            .hover(s => s.text_color(t.foreground)).tooltip(closed ? "Unfold" : "Fold")
+            .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.toggle(w.id); cx.notify(); })
+            .child(icon(closed ? "chevron-right" : "chevron-down", 13))),
       );
   }
 
@@ -834,8 +838,8 @@ function end({ pane, tab, program }, name) {
 }
 
 function mark(t, status) {
-  if (status === "blocked") return h_flex().h(18).px(4).flex_none().items_center().justify_center().rounded(5)
-    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child("!");
+  if (status === "blocked") return h_flex().size(16).flex_none().items_center().justify_center().rounded_full()
+    .bg(t.blocked).text_color(t.background).text_size(10.5).font_bold().child("!");
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
   if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
   const dot = div().size(7).rounded_full();
@@ -843,8 +847,11 @@ function mark(t, status) {
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
 }
 
-// A row's status in one column at the list's left edge, under the spaces' arrows, however far in the row starts.
-const gutter = (t, status) => h_flex().absolute().left(3).top(0).h_full().w(14).items_center().justify_center().child(mark(t, status));
+// An agent's row: its title at LINE.top, with a line about it below.
+const ROW = 52, LINE = { top: 6, height: 20 };
+
+// A row's status in one column at the list's left edge, under the spaces' marks, however far in the row starts.
+const gutter = (t, status, { top, height }) => h_flex().absolute().left(8).top(top).h(height).w(20).items_center().justify_center().child(mark(t, status));
 
 // Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
 // each time: several copies of this mod share the store, and none may write over another's click.
@@ -856,6 +863,12 @@ function helperChoices() {
 }
 const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON.stringify(choices));
 
+const hasAbout = a => a.app === "claude-code" && !a.address.includes("/");
+const CONTEXT_HIGH = 60, CONTEXT_FULL = 85; // as the pane header colors them
+
+// Rows start in line with the space's name; a worktree's further in.
+const indentOf = tree => tree ? 51 : 37;
+
 class AgentList {
   constructor(cx, persist) {
     this.persist = persist;
@@ -866,7 +879,29 @@ class AgentList {
     catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
 
-    if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
+    this.about = {}; // agent address -> how full its context is, in %, and a line on what it does or said
+    if (!persist) return;
+    cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
+    this.readAbout(cx);
+    cx.timer.every(4000, cx => { if (window()?.visible) this.readAbout(cx); });
+  }
+
+  // From Claude's files, so not for a terminal on another machine. Nothing changes once an agent has stopped.
+  readAbout(cx) {
+    if (this.reading) return;
+    this.reading = true;
+    cx.spawn(async cx => {
+      const next = Object.fromEntries(await Promise.all(agents().filter(hasAbout).map(async a => {
+        const known = this.about[a.address];
+        if (known && a.status !== "working" && Date.now() - a.since > 30000) return [a.address, known];
+        const [context, text] = (await exec("sh", [`${appHome()}/mods/subagents/scan.sh`, "about", a.address]).catch(() => null))?.stdout.split("\n") ?? [];
+        return [a.address, { full: parseInt(context) || 0, text: text || known?.text || "" }];
+      })));
+      this.reading = false;
+      if (JSON.stringify(next) === JSON.stringify(this.about)) return;
+      this.about = next;
+      cx.notify();
+    });
   }
 
   restorePins(all) {
@@ -969,56 +1004,62 @@ class AgentList {
     };
     const duration = age(now - this.changed[a.address].at);
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
+    const { full = 0, text = "" } = this.about[a.address] ?? {}, two = hasAbout(a), blocked = a.status === "blocked";
     const pic = appIcon(a.program, 15, t);
     const title = detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
-    return h_flex().id(`agent-${a.address}`).relative().h(28).pl(indent).pr(8).gap(7).rounded(7).flex_none().items_center()
+    return v_flex().id(`agent-${a.address}`).relative().h(two ? ROW : 34).pl(indent).pr(10).gap(1).rounded(9).flex_none().justify_center()
+      .when(blocked, el => el.bg(t.blocked + "14"))
       .when(a.focused, el => el.bg(t.selected))
       .hover(s => s.bg(t.hover)).cursor_pointer()
-      .tooltip([a.status === "blocked" && "Needs you", a.space_name, detail, machine].filter(Boolean).join(" · "))
+      .tooltip([[blocked && "Needs you", a.space_name, detail, machine].filter(Boolean).join(" · "), text].filter(Boolean).join("\n"))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
         cx.notify();
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
-      .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
-        .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
-      .child(h_flex().flex_1().min_w(0).items_center().gap(5)
-        .child(div().min_w(0).truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title)))
-      .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
-      .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
-        .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
-        .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
-          .hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
-        .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
-        .when(folded, btn => btn.child(String(members.length)))))
-      .when(this.hovered === a.address, el => el.child(
-        div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
-          .hover(s => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(a.pinned ? "Unpin" : "Pin to the top of its space")
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            this.togglePin(a, cx);
-          })
-          .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13)))
-        .child(rowButton(t, `end-${a.address}`, "file-explorer/trash", "Close", () => end(a, title))))
-      .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
-      .child(gutter(t, a.status));
+      .child(h_flex().h(LINE.height).gap(8).items_center()
+        .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
+          .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
+        .child(h_flex().flex_1().min_w(0).items_center().gap(5)
+          .child(div().min_w(0).truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title)))
+        .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
+        .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
+          .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
+          .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
+            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
+          .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
+          .when(folded, btn => btn.child(String(members.length)))))
+        .when(this.hovered === a.address, el => el.child(
+          div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
+            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .tooltip(a.pinned ? "Unpin" : "Pin to the top of its space")
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              this.togglePin(a, cx);
+            })
+            .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13)))
+          .child(rowButton(t, `end-${a.address}`, "file-explorer/trash", "Close", () => end(a, title))))
+        .when(full >= CONTEXT_HIGH, el => el.child(div().id(`context-${a.address}`).flex_none().text_size(11.5).text_color(full >= CONTEXT_FULL ? t.ansi1 : t.ansi3)
+          .tooltip("Context used").child(`${full}%`)))
+        .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(blocked ? t.blocked : t.dim).child(duration))))
+      .when(two, el => el.child(div().h(18).pl(pic ? 23 : 0).truncate().text_size(12).text_color(t.dim).child(text)))
+      .child(gutter(t, a.status, two ? LINE : { top: 7, height: 20 }));
   }
 
   subRow(t, parent, { terminal: k, status, lines }, shown, listed, indent) {
     const pic = appIcon(k.program, 14, t);
-    return h_flex().id(`helper-${parent}-${k.address}`).relative().h(26).pl(indent + 20).pr(8).rounded(7).flex_none().items_center()
+    return h_flex().id(`helper-${parent}-${k.address}`).relative().h(30).pl(indent + 20).pr(10).rounded(9).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
       .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
-      .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
+      .children(lines.map(line => div().self_start().mt(-4).w(9).h(19).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
-      .child(gutter(t, status));
+      .child(gutter(t, status, { top: 5, height: 20 }));
   }
 
   // What SpaceList draws under each space: rows(space, tree), whether the focused agent is there, and the order.
@@ -1070,8 +1111,7 @@ class AgentList {
         const forced = kids.some(k => k.status === "blocked");
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
         const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
-        // In line with the space's name; a worktree's starts further in.
-        const indent = tree ? 44 : 30;
+        const indent = indentOf(tree);
         return [this.row(t, a, titles.get(a.address), kids, now, indent, folded, forced),
           ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, indent)))];
       }),
@@ -1103,9 +1143,10 @@ function shells() {
   });
 }
 
-const shellRow = (t, p, indent) => h_flex().id(`shell-${p.terminal}`).h(26).pl(indent + 22).pr(5).gap(7).rounded(7).flex_none().items_center()
+const shellRow = (t, p, indent) => h_flex().id(`shell-${p.terminal}`).h(32).pl(indent).pr(8).gap(8).rounded(9).flex_none().items_center()
   .when(p.shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer().tooltip(p.cwd ?? p.title)
   .on_click(() => run("pane.focus", { pane: p.pane }))
+  .child(h_flex().w(15).flex_none().opacity(0.7).child(appIcon(p.program, 15, t) ?? div()))
   .child(div().flex_1().min_w(0).truncate().text_color(p.shown ? t.foreground : t.muted).child(p.label))
   .child(rowButton(t, `end-${p.terminal}`, "file-explorer/trash", "Close", () => end(p, p.label)));
 
@@ -1157,7 +1198,7 @@ class PastList {
 
   rows(t, space, list, indent) {
     const all = this.open.has(space), more = list.length - PAST_SHOWN;
-    const rows = list.slice(0, all ? PAST_MOST : PAST_SHOWN).map(s => h_flex().id(`past-${space}-${s.id}`).h(26).pl(indent).pr(8).gap(7).rounded(7).flex_none().items_center()
+    const rows = list.slice(0, all ? PAST_MOST : PAST_SHOWN).map(s => h_flex().id(`past-${space}-${s.id}`).h(30).pl(indent).pr(10).gap(8).rounded(9).flex_none().items_center()
       .hover(st => st.bg(t.hover)).cursor_pointer().tooltip(`Open again · ${s.title} · ${s.cwd}`)
       .on_click((_e, cx) => {
         this.opened.set(s.id, Date.now());
@@ -1167,7 +1208,7 @@ class PastList {
       .child(image("icons/claude.svg").size(15).flex_none().opacity(0.4))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(s.title))
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child(age(Date.now() - s.at * 1000))));
-    if (more > 0) rows.push(h_flex().id(`past-more-${space}`).h(22).pl(indent).pr(8).gap(7).rounded(7).flex_none().items_center()
+    if (more > 0) rows.push(h_flex().id(`past-more-${space}`).h(26).pl(indent).pr(10).gap(8).rounded(9).flex_none().items_center()
       .text_size(11.5).text_color(t.dim).cursor_pointer().hover(st => st.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => {
         if (all) this.open.delete(space); else this.open.add(space);
@@ -1226,7 +1267,7 @@ export default class SpaceAgents extends View {
   }
 
   heading(t, title) {
-    return h_flex().h(30).flex_none().pl(7).items_center().justify_between()
+    return h_flex().h(34).flex_none().pl(8).items_center().justify_between()
       .text_size(11.5).font_medium().text_color(t.dim).child(title);
   }
 
@@ -1264,8 +1305,8 @@ export default class SpaceAgents extends View {
     const inside = this.agents.inside(t, narrow), past = narrow ? new Map() : this.past.bySpace(this.spaces.git);
     const spaceRows = this.spaces.rows(t, narrow, allSpaces, { ...inside,
       focused: id => inside.focused(id) || others.some(p => p.space === id && p.shown),
-      rows: (id, tree) => [...inside.rows(id, tree), ...others.filter(p => p.space === id).map(p => shellRow(t, p, tree ? 44 : 30)),
-        ...this.past.rows(t, id, past.get(id) ?? [], tree ? 44 : 30)] });
+      rows: (id, tree) => [...inside.rows(id, tree), ...others.filter(p => p.space === id).map(p => shellRow(t, p, indentOf(tree))),
+        ...this.past.rows(t, id, past.get(id) ?? [], indentOf(tree))] });
     if (current !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.narrow !== narrow) {
       this.revealed = current;
       this.revealedAt = this.spaces.activeAt;
