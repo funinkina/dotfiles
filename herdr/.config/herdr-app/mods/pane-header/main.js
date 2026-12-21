@@ -2,7 +2,7 @@
 // ~/.claude/statusline.sh saves to ~/.cache/claude-context/<session>.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, exec, appHome, window } from "herdr";
+import { panes, spaces, props, run, theme, home, exec, appHome, window } from "herdr";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -81,7 +81,9 @@ export default class Pane extends View {
     const t = background ? programInk(base, background) : base;
     // A program that sets no title leaves the terminal's address ("t16", "t1k"): that isn't a name.
     const title = p.title && p.title !== p.terminal && !/^t\d\w*$/.test(p.title) ? p.title : null;
-    const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
+    // A mod's title is its folder's name: its tab says what it shows.
+    const tab = p.mod && spaces().flatMap((s) => s.tabs).find((tab) => tab.id === p.tab)?.name;
+    const name = p.name || tab || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
     const st = p.status;
     return h_flex()

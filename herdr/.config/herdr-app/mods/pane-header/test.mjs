@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const stubs = { "gpui-kit": "export class View {} export const div = null, svg = null, image = null;", "gpui-base": "export const h_flex = null;",
-  herdr: "export const run = null, theme = null, window = null, panes = () => fake.panes, props = () => ({ pane: 'p' }), home = () => '~', appHome = () => '', exec = async (_sh, [, what, terminal]) => ({ stdout: fake[what][terminal] ?? '' });" };
+  herdr: "export const run = null, spaces = null, theme = null, window = null, panes = () => fake.panes, props = () => ({ pane: 'p' }), home = () => '~', appHome = () => '', exec = async (_sh, [, what, terminal]) => ({ stdout: fake[what][terminal] ?? '' });" };
 registerHooks({
   resolve: (name, ctx, next) => (name in stubs ? { url: `stub:${name}`, shortCircuit: true } : next(name, ctx)),
   load: (url, ctx, next) => (url.startsWith("stub:") ? { format: "module", source: stubs[url.slice(5)], shortCircuit: true } : next(url, { ...ctx, format: "module" })),

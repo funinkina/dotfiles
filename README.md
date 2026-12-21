@@ -54,17 +54,23 @@ at `2b4ec19` (Apache-2.0), changed so that files open in the same tabs, so its G
 Editor mods aren't needed; Open History, Open in Editor and Review branch, which are, are out. It asks
 GitHub or GitLab for PR and CI status through `gh`/`glab` while it is on screen. The sparkle
 button sends the diff to the AI tool named beside it, only when clicked.
+**`mods/pulls`** is the PRs panel: the open pull requests and issues of the GitHub repo in use, or of every
+one in the folder in use, by next step (needs a fix, waiting, ready to merge, drafts), all or only yours. Bots' and
+those quiet for 30 days are folded below. Each opens in a tab with its files, checks (a failed one with its log)
+and comments, an issue with its comments, both with a button to copy the link; Approve and Merge ask again first, and act only on the commit on screen. "Ask Claude to fix" starts
+a session in that repo. The count on its button is of your own that need a fix or can be merged. It reads GitHub
+through `gh`, as the account that is active there, every 2 minutes while open and every 10 while closed.
 **`mods/repo-changes`** is the tab a file opens in: the whole file, its changed lines marked (only the
 changed parts over 20,000 lines). `F7` and `shift-F7` go to the next and previous change, and a click on a
 mark by the scroll bar to that one. Markdown opens rendered, with a switch to its changes or source, from
 the Files panel or by Cmd-clicking its path in a terminal (`link.js`, chosen by `"link_handlers"` in
 `repos.json`); the Git Panel opens its changes first, unless the file is new. Pictures load through links in
-`~/.config/herdr-app/markdown-pictures`. `open.js` there is bundled into both panels: rebuild all three
+`~/.config/herdr-app/markdown-pictures`. `open.js` there is bundled into the panels: rebuild all four
 after changing it (here `src/link.js` too, with `--outdir=.`). Spreadsheets (`.xlsx`, `.xlsm`) open as a grid, light as in Excel in
 any theme: `sheet.py` reads them with Python alone (`python3 sheet_test.py` checks its number formats). It shows up to 5,000 rows, no charts or
 pictures, and the formula itself where no result was saved.
 
-Edit `src/` in `repo-changes`, `file-explorer` or `git-panel`, then rebuild `main.js` from the mod's folder:
+Edit `src/` in `repo-changes`, `file-explorer`, `git-panel` or `pulls`, then rebuild `main.js` from the mod's folder:
 
 ```sh
 npx esbuild@0.25.0 src/main.js --bundle --format=esm --charset=utf8 --target=es2022 \

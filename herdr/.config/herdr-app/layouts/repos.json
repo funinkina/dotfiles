@@ -352,6 +352,13 @@
                           }
                         },
                         {
+                          "id": "pulls",
+                          "type": "block",
+                          "content": {
+                            "mod": "pulls"
+                          }
+                        },
+                        {
                           "id": "subagents",
                           "type": "block",
                           "content": {
