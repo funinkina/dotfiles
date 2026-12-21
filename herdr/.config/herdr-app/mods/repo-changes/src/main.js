@@ -45,8 +45,21 @@ function diffRows(lines) {
   });
 }
 
+// Where the changes are, for the strip by the scroll bar: runs of removed or added rows as { kind, at, end }.
+// Ones closer than a 400th of the file are one mark, so a file full of changes stays cheap to draw.
+function changeMarks(rows) {
+  const marks = [], last = {}, near = rows.length / 400;
+  rows.forEach(({ kind }, i) => {
+    if (kind !== "+" && kind !== "-") return;
+    if (last[kind] && i - last[kind].end <= near) last[kind].end = i + 1;
+    else marks.push(last[kind] = { kind, at: i, end: i + 1 });
+  });
+  return marks;
+}
+
 // Plain green and red: a theme's own (often yellowish) turn muddy as a tint.
 const ADD = "#2ea043", DEL = "#f85149";
+const RULER = 12, MARK = 3; // the strip's width, and a mark's least height
 const SLASH = new Set("js jsx mjs cjs ts tsx mts cts go rs java kt swift c h cc cpp hpp cs php dart proto json jsonc css scss less".split(" "));
 const HASH = new Set("py rb sh bash zsh fish yaml yml toml conf tf".split(" "));
 const KEYWORDS = new Set("abstract and as async await break case catch class const continue def default defer del do elif else enum except export extends extern final finally fn for from func function go if impl implements import in instanceof interface is lambda let loop match mod mut namespace new not or override package pass private protected pub public raise readonly return select static struct super switch then throw trait try type typeof unsafe use var void where while with yield".split(" "));
@@ -169,7 +182,7 @@ async function linkPictures(list, dir) {
 
 export default class FileTab extends View {
   init(_props, cx) {
-    this.file = props()?.diff; this.rows = []; this.longest = 0; this.gutterChars = 4;
+    this.file = props()?.diff; this.rows = []; this.marks = []; this.longest = 0; this.gutterChars = 4;
     this.scroll = VirtualListScrollHandle.new(); this.page = ScrollHandle.new(); this.at = 0;
     if (!this.file) return;
     this.markdown = isMarkdown(this.file.path);
@@ -249,6 +262,7 @@ export default class FileTab extends View {
   setLines(lines) {
     this.rows = diffRows(lines);
     if (this.rows[0]?.kind === "@") this.rows.shift(); // the whole file's one hunk
+    this.marks = changeMarks(this.rows);
     // Open at the first change, a few lines above it. A later refresh leaves the place alone.
     if (!this.placed) this.place();
     this.longest = Math.max(0, ...this.rows.map(row => displayColumns(row.text)));
@@ -298,6 +312,14 @@ export default class FileTab extends View {
     return h_flex().flex_none().gap(2).child(tab("Preview", true)).child(tab(this.found ? "Changes" : "Source", false));
   }
 
+  // As in VS Code: removed on the left half, added on the right. A file shorter than the pane marks its own rows.
+  ruler(size) {
+    const part = (rows) => `${rows / this.rows.length * 100}%`;
+    return div().absolute().top(0).right(0).bottom(MARK).w(RULER).max_h(this.rows.length * rowHeight(size))
+      .children(this.marks.map(({ kind, at, end }) => div().absolute().top(part(at)).h(part(end - at)).min_h(MARK).w(RULER / 2)
+        .left(kind === "-" ? 0 : RULER / 2).bg(kind === "-" ? DEL : ADD)));
+  }
+
   gutter(size) { return Math.ceil(this.gutterChars * charWidth(size)) + 2; }
 
   diffRow(row, t, size) {
@@ -328,6 +350,7 @@ export default class FileTab extends View {
       .child(this.sheet ? drawSheet(this.sheet, size, this.scroll, this.cell, (cell, cx) => { this.cell = cell; cx.notify(); }, (at, cx) => { this.at = at; this.refresh(cx); })
         : this.pieces && this.rendered ? this.renderPage(t, size) : this.code ? Editor.new(this.code).font_family(settings().font_family).text_size(size).flex_1().min_h(0)
         : div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
+        .when(this.marks.length > 0, (e) => e.pr(RULER).child(this.ruler(size)))
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(Math.max(300, (this.longest + 1) * charWidth(size) + this.gutter(size) + 44)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
             (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full().track_scroll(this.scroll))))

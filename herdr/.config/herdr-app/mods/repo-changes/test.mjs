@@ -20,7 +20,7 @@ const stubs = {
     const el = new Proxy({}, { get: (_, name) => (...args) => { if (name === "when" && args[0]) args[1](el); if (name === "on_click") { if (fake.inList) throw new Error("no handlers in a list's rows"); fake.clicks.push(args[0]); } if (name === "on_item_click") fake.item = args[0]; if (name === "on_mouse_down") fake.press = args[1]; if (name === "child" && typeof args[0] === "string") fake.drawn.push(args[0]); return el; } });
     export const div = () => el;`,
   "gpui-base": `import { div } from "gpui-kit"; export const v_flex = div, h_flex = div, Scrollbar = div(), Editor = null, TextView = null;
-    export const v_virtual_list = (_id, count, sizes, key, render) => { if (sizes.length !== count) throw new Error("sizes"); if (count) key(0); fake.inList = true; render({ start: 0, end: count }); fake.inList = false; return div(); };
+    export const v_virtual_list = (_id, count, sizes, key, render) => { if (Array.isArray(sizes) && sizes.length !== count) throw new Error("sizes"); if (count) key(0); fake.inList = true; render({ start: 0, end: count }); fake.inList = false; return div(); };
     export const ScrollHandle = { new: () => ({ scroll_to_item(i) { fake.page = i; } }) };
     export const VirtualListScrollHandle = { new: () => ({ at: [], scroll_to_item(i) { this.at.push(i); } }) };
     export const EditorState = { new: (o) => ({ text: o.value, release() {} }) };`,
@@ -68,6 +68,18 @@ try {
   assert.deepEqual(await open("gone"), ["-one"]);
   assert.equal(await open("same"), "one\n"); // no changes: its text
   assert.match((await open("bin"))[0], /Binary file/);
+  // The marks by the scroll bar: a run each, near ones of a long file joined.
+  {
+    const marks = async (from, to) => {
+      writeFileSync(join(top, "long"), from.join("\n") + "\n"); git("add", "long"); git("commit", "-qm", "long");
+      writeFileSync(join(top, "long"), to.join("\n") + "\n"); await open("long"); fake.tab.render();
+      return fake.tab.marks.map(({ kind, at, end }) => [kind, at, end]);
+    };
+    const long = (n, edit) => Array.from({ length: n }, (_, i) => edit?.(i) ?? `${i}`);
+    assert.deepEqual(await marks(long(9), long(9, (i) => [2, 3, 7].includes(i) ? "x" : null)), [["-", 2, 4], ["+", 4, 6], ["-", 9, 10], ["+", 10, 11]]);
+    assert.deepEqual(await marks(long(4000), long(4000, (i) => i < 100 && i % 5 === 0 || i === 3999 ? "x" : null)), [["-", 0, 115], ["+", 1, 116], ["-", 4019, 4020], ["+", 4020, 4021]]);
+    git("rm", "-qf", "long"); git("commit", "-qm", "short"); await open("same"); assert.deepEqual(fake.tab.marks, []);
+  }
   // Between two commits: what is uncommitted doesn't show.
   const head = () => git("rev-parse", "HEAD").toString().trim(), first = head();
   assert.deepEqual(await open("same", top, { from: null, to: first }), ["+one"]);

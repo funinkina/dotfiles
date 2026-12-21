@@ -161,8 +161,19 @@ function diffRows(lines) {
     return { kind: "", text: line };
   });
 }
+function changeMarks(rows) {
+  const marks = [], last = {}, near = rows.length / 400;
+  rows.forEach(({ kind }, i) => {
+    if (kind !== "+" && kind !== "-") return;
+    if (last[kind] && i - last[kind].end <= near) last[kind].end = i + 1;
+    else marks.push(last[kind] = { kind, at: i, end: i + 1 });
+  });
+  return marks;
+}
 var ADD = "#2ea043";
 var DEL = "#f85149";
+var RULER = 12;
+var MARK = 3;
 var SLASH = new Set("js jsx mjs cjs ts tsx mts cts go rs java kt swift c h cc cpp hpp cs php dart proto json jsonc css scss less".split(" "));
 var HASH = new Set("py rb sh bash zsh fish yaml yml toml conf tf".split(" "));
 var KEYWORDS = new Set("abstract and as async await break case catch class const continue def default defer del do elif else enum except export extends extern final finally fn for from func function go if impl implements import in instanceof interface is lambda let loop match mod mut namespace new not or override package pass private protected pub public raise readonly return select static struct super switch then throw trait try type typeof unsafe use var void where while with yield".split(" "));
@@ -275,6 +286,7 @@ var FileTab = class extends View {
   init(_props, cx) {
     this.file = props()?.diff;
     this.rows = [];
+    this.marks = [];
     this.longest = 0;
     this.gutterChars = 4;
     this.scroll = VirtualListScrollHandle.new();
@@ -375,6 +387,7 @@ var FileTab = class extends View {
   setLines(lines) {
     this.rows = diffRows(lines);
     if (this.rows[0]?.kind === "@") this.rows.shift();
+    this.marks = changeMarks(this.rows);
     if (!this.placed) this.place();
     this.longest = Math.max(0, ...this.rows.map((row) => displayColumns(row.text)));
     this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map((row) => row.number ?? 0))).length);
@@ -417,6 +430,11 @@ var FileTab = class extends View {
     }).child(label);
     return h_flex2().flex_none().gap(2).child(tab("Preview", true)).child(tab(this.found ? "Changes" : "Source", false));
   }
+  // As in VS Code: removed on the left half, added on the right. A file shorter than the pane marks its own rows.
+  ruler(size) {
+    const part = (rows) => `${rows / this.rows.length * 100}%`;
+    return div2().absolute().top(0).right(0).bottom(MARK).w(RULER).max_h(this.rows.length * rowHeight(size)).children(this.marks.map(({ kind, at, end }) => div2().absolute().top(part(at)).h(part(end - at)).min_h(MARK).w(RULER / 2).left(kind === "-" ? 0 : RULER / 2).bg(kind === "-" ? DEL : ADD)));
+  }
   gutter(size) {
     return Math.ceil(this.gutterChars * charWidth(size)) + 2;
   }
@@ -439,7 +457,7 @@ var FileTab = class extends View {
     }, (at, cx) => {
       this.at = at;
       this.refresh(cx);
-    }) : this.pieces && this.rendered ? this.renderPage(t, size) : this.code ? Editor.new(this.code).font_family(settings2().font_family).text_size(size).flex_1().min_h(0) : div2().flex_1().min_h(0).relative().font_family(settings2().font_family ?? "JetBrains Mono").text_size(size).child(div2().id("changes-diff-x").size_full().overflow_x_scrollbar().child(div2().w_full().min_w(Math.max(300, (this.longest + 1) * charWidth(size) + this.gutter(size) + 44)).h_full().child(v_virtual_list2(
+    }) : this.pieces && this.rendered ? this.renderPage(t, size) : this.code ? Editor.new(this.code).font_family(settings2().font_family).text_size(size).flex_1().min_h(0) : div2().flex_1().min_h(0).relative().font_family(settings2().font_family ?? "JetBrains Mono").text_size(size).when(this.marks.length > 0, (e) => e.pr(RULER).child(this.ruler(size))).child(div2().id("changes-diff-x").size_full().overflow_x_scrollbar().child(div2().w_full().min_w(Math.max(300, (this.longest + 1) * charWidth(size) + this.gutter(size) + 44)).h_full().child(v_virtual_list2(
       "changes-diff",
       this.rows.length,
       rowHeight(size),
