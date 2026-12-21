@@ -36,6 +36,7 @@ read_fields() {
       , (.prompt_cache.expires_at                // "" | tostring)
       , (.exceeds_200k_tokens                    // false | tostring)
       , .session_id                                      // ""
+      , .workspace.project_dir                           // ""
       ] | .[]' 2>/dev/null
   else
     python3 -c '
@@ -81,23 +82,24 @@ print("\n".join([
     str(g("prompt_cache", "expires_at", default="")),
     "true" if g("exceeds_200k_tokens", default=False) else "false",
     str(g("session_id", default="")),
+    str(g("workspace", "project_dir", default="")),
 ]))
 ' 2>/dev/null
   fi
 }
 
-DEFAULTS=("?" "" "false" "$PWD" 0 0 0 200000 0 0 0 0 "" "" "" "" "" "" "" "" false "")
+DEFAULTS=("?" "" "false" "$PWD" 0 0 0 200000 0 0 0 0 "" "" "" "" "" "" "" "" false "" "")
 F=("${DEFAULTS[@]}")
 n=0
 while IFS= read -r line; do F[$n]=$line; n=$((n + 1)); done < <(printf '%s' "$input" | read_fields)
 
-((n >= 22)) || F=("${DEFAULTS[@]}")
+((n >= 23)) || F=("${DEFAULTS[@]}")
 
 model=${F[0]} effort=${F[1]} fast=${F[2]} dir=${F[3]}
 pct=${F[4]} tin=${F[5]} tout=${F[6]} ctxmax=${F[7]}
 cost=${F[8]} durms=${F[9]} added=${F[10]} removed=${F[11]}
 rl5=${F[12]} rl7=${F[13]} agent=${F[14]} pr=${F[15]}
-rs5=${F[16]} rs7=${F[17]} cwarm=${F[18]} cexp=${F[19]} big=${F[20]} session=${F[21]}
+rs5=${F[16]} rs7=${F[17]} cwarm=${F[18]} cexp=${F[19]} big=${F[20]} session=${F[21]} home=${F[22]}
 now=$(date +%s)
 [[ -n $dir ]] || dir=$PWD
 
@@ -153,7 +155,8 @@ l1="${MAG}${model}${R}"
 [[ -n $effort ]]      && l1+="${D}:${effort}${R}"
 [[ $fast == true ]]   && l1+=" ${YEL}⚡${R}"
 TILDE="~"
-l1+="  ${BLU}${dir/#$HOME/$TILDE}${R}"
+# Herdr's pane header has the folder the session started in.
+[[ -n ${HC_TERMINAL_ID:-} && $dir == "$home" ]] || l1+="  ${BLU}${dir/#$HOME/$TILDE}${R}"
 
 [[ -n $pr ]]    && l1+="  ${CYN}#${pr}${R}"
 [[ -n $agent ]] && l1+="  ${D}[${agent}]${R}"

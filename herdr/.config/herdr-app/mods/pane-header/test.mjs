@@ -25,12 +25,12 @@ for (const [terminal, first] of [["t1k", "80%"], ["box/t2", undefined], ["t9", u
 
 const top = mkdtempSync(join(tmpdir(), "pane-header-")), now = Date.now(), s = Math.floor(now / 1000);
 try {
-  const line = (prompt_cache, HC_TERMINAL_ID = "t2") => execFileSync("bash", [join(import.meta.dirname, "../../../../../claude/.claude/statusline.sh")], {
-    input: JSON.stringify({ session_id: "s-1", model: { display_name: "M" }, context_window: { used_percentage: 61.5, total_input_tokens: 231400, context_window_size: 1000000 }, exceeds_200k_tokens: true, prompt_cache }),
+  const line = (prompt_cache, HC_TERMINAL_ID = "t2", current_dir = "/w") => execFileSync("bash", [join(import.meta.dirname, "../../../../../claude/.claude/statusline.sh")], {
+    input: JSON.stringify({ session_id: "s-1", workspace: { current_dir, project_dir: "/w" }, model: { display_name: "M" }, context_window: { used_percentage: 61.5, total_input_tokens: 231400, context_window_size: 1000000 }, exceeds_200k_tokens: true, prompt_cache }),
     env: { ...process.env, HOME: top, HC_TERMINAL_ID },
   }).toString();
   const shown = () => context(readFileSync(join(top, ".cache/claude-context/s-1"), "utf8"), now).map(([text]) => text);
-  assert.equal(line({ warm: true, expires_at: s + 3600 }).trim().split("\n").length, 1);
+  assert.equal(line({ warm: true, expires_at: s + 3600 }).replace(/\x1b\[[\d;]*m/g, ""), "M\n"); // the folder is in the header
   assert.deepEqual(shown(), ["61%", "231.4k/1M", "›200k", "cache 60m"]);
   line({ warm: false, expires_at: s + 3600 });
   assert.equal(shown().at(-1), "cache cold");
@@ -38,6 +38,8 @@ try {
   assert.equal(shown().at(-1), "›200k");
   assert.deepEqual(readdirSync(join(top, ".cache/claude-context")), ["s-1"]);
   assert.match(line({ warm: true, expires_at: s + 3600 }, ""), /\n.*61%.*5h.*7d.*cache/); // elsewhere: as before
+  assert.match(line({}, "t2", "/w/api"), /\/w\/api/); // the folder, once it isn't the header's
+  assert.match(line({}, ""), /\/w/);
   assert.deepEqual(context(null, now), []);
   console.log("ok");
 } finally { rmSync(top, { recursive: true, force: true }); }
