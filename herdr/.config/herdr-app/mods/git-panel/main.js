@@ -924,7 +924,7 @@ var Menu = class {
       } else if (e.key === "escape") closeOverlay(p.overlay);
       else return;
       cx.notify();
-    }).children(list.map((r, i) => v_flex().flex_none().when(Boolean(r.rule), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border))).child(r.section ? div().px(8).pt(3).pb(4).text_size(11).text_color(t.dim).truncate().child(r.section) : h_flex().id(`mi-${i}`).h(ROW).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).when(choices[this.at] === r, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click(() => choose(r)).child(ICON[r.icon] ? svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted) : div().w(14).flex_none()).child(div().flex_1().min_w(0).truncate().when(Boolean(r.tip), (el) => el.tooltip(r.tip)).child(r.label)).when(Boolean(r.state), (el) => el.child(stands(t, r.state))))));
+    }).children(list.map((r, i) => v_flex().flex_none().when(Boolean(r.rule), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border))).child(r.section ? div().px(8).pt(3).pb(4).text_size(11).text_color(t.dim).truncate().child(r.section) : h_flex().id(`mi-${i}`).h(ROW).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).when(choices[this.at] === r, (el) => el.bg(t.selected)).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => choose(r)).child(ICON[r.icon] ? svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted) : div().w(14).flex_none()).child(div().flex_1().min_w(0).truncate().when(Boolean(r.tip), (el) => el.tooltip(r.tip)).child(r.label)).when(Boolean(r.state), (el) => el.child(stands(t, r.state))))));
   }
 };
 
@@ -969,7 +969,7 @@ var Naming = class {
     const title = n.what === "tag" ? `New tag at ${at}` : n.go ? "New branch" : `New branch at ${at}`;
     const error = nameError(this.text.trim());
     const ok = error === null;
-    const button2 = (id, text, primary, action) => h_flex2().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer().when(primary && !ok, (el) => el.opacity(0.5)).hover((s) => s.opacity(0.88)).on_click(action).child(text);
+    const button2 = (id, text, primary, action) => h_flex2().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().when(primary && !ok, (el) => el.opacity(0.5)).when(!primary || ok, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88))).on_click(action).child(text);
     return v_flex2().id("naming").track_focus(this.handle).on_key_down((e, cx) => {
       if (e.key === "escape") {
         closeOverlay2(p.overlay);
@@ -2671,7 +2671,7 @@ var GitPanel = class extends View {
     const runState = this.hub?.runs?.[c.sha]?.state;
     const zoom = Number(settings3()?.zoom) || 1;
     const wide = this.scroll?.viewport_size?.().width || (this.size?.width ?? 0) / zoom;
-    const el = h_flex6().w(wide > 0 ? wide : "auto").max_w_full().min_w(0).overflow_hidden().h(ROW3).flex_none().pr(10).gap(6).items_center().when(selected, (e) => e.bg(t.selected)).child(this.cell(row, c, t, c.sha === this.status.oid));
+    const el = h_flex6().w(wide > 0 ? wide : "auto").max_w_full().min_w(0).overflow_hidden().h(ROW3).flex_none().pr(10).gap(6).items_center().cursor_pointer().when(selected, (e) => e.bg(t.selected)).when(!selected, (e) => e.hover((s) => s.bg(t.hover))).child(this.cell(row, c, t, c.sha === this.status.oid));
     if (pills.length) el.child(h_flex6().flex_shrink(1).min_w(0).max_w("52%").gap(4).items_center().overflow_hidden().children(pills.slice(0, 2).map((p) => this.pill(p, t, this.color(t, row.color)))).when(pills.length > 2, (e) => e.child(div6().flex_none().text_size(10.5).text_color(t.dim).child(`+${pills.length - 2}`))));
     if (work) {
       const n = this.status.staged.length + this.status.unstaged.length;
@@ -2722,7 +2722,7 @@ var GitPanel = class extends View {
   // A small button with an icon: `o.label` beside it, `o.spin` while it runs.
   button(t, id, icon, tip, act, o = {}) {
     const off = Boolean(o.off || this.busy);
-    return h_flex6().id(id).flex_none().h(24).px(o.label ? 6 : 5).gap(3).items_center().rounded(6).text_size(11).text_color(off ? t.dim : t.muted).tooltip(tip).when(!off, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))).on_click((_e, cx) => {
+    return h_flex6().id(id).flex_none().h(24).px(o.label ? 6 : 5).gap(3).items_center().rounded(6).text_size(11).text_color(off ? t.dim : t.muted).tooltip(tip).when(off, (e) => e.cursor_default()).when(!off, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))).on_click((_e, cx) => {
       cx.stop_propagation();
       if (!off && this.settled()) act(cx);
       cx.notify();

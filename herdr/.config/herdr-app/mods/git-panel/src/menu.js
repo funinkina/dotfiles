@@ -269,6 +269,7 @@ export default class Menu {
               .items_center()
               .text_color(t.foreground)
               .when(choices[this.at] === r, (el) => el.bg(t.selected))
+              .cursor_pointer()
               .hover((s) => s.bg(t.hover))
               .on_click(() => choose(r))
               .child(ICON[r.icon] ? svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted) : div().w(14).flex_none())

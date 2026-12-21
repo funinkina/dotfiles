@@ -43,9 +43,9 @@ export default class Naming {
     const ok = error === null;
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
-      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium()
       .when(primary && !ok, (el) => el.opacity(0.5))
-      .hover((s) => s.opacity(0.88)).on_click(action).child(text);
+      .when(!primary || ok, (el) => el.cursor_pointer().hover((s) => s.opacity(0.88))).on_click(action).child(text);
     return v_flex().id("naming").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
       .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
