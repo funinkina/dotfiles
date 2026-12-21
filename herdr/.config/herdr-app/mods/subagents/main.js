@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar, TextView, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
-import { focused, exec, appHome, theme, window, props, run, settings } from "herdr";
+import { focused, exec, appHome, theme, window, props, run, settings, layout } from "herdr";
 
 const HERE = `${appHome()}/mods/subagents`, SCAN = `${HERE}/scan.sh`;
 const lines = (text) => text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
@@ -8,6 +8,19 @@ const scan = async (...args) => lines((await exec("sh", [SCAN, ...args])).stdout
 
 // The terminal in use; a shown replacement or an agent block counts.
 const target = () => { const f = focused(); return f?.shown ?? f?.terminal ?? f?.agent ?? null; };
+
+function find(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) { const found = find(child, id); if (found) return found; }
+}
+
+// Whether this panel is the one open, in a layout that stacks them.
+function open(id) {
+  const root = layout(), body = find(root, "panel-body");
+  return !body || (body.active === id && !find(root, "panel")?.hidden);
+}
+
+const ROW = 41, ROWS = 5;
 
 function elapsed(from, to) {
   const s = Math.max(0, Math.round((to - from) / 1000));
@@ -21,7 +34,7 @@ function mark(state, t) {
 }
 
 function row({ id, state, title, detail, time, on, pick }, t) {
-  return h_flex().id(`agent-${id}`).px(8).py(5).gap(8).items_start().flex_none().rounded(7).cursor_pointer()
+  return h_flex().id(`agent-${id}`).h(ROW).px(8).py(5).gap(8).items_start().flex_none().rounded(7).cursor_pointer()
     .when(on, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => pick(cx))
     .child(div().pt(3).flex_none().child(mark(state, t)))
     .child(v_flex().flex_1().min_w(0).gap(1)
@@ -38,7 +51,7 @@ function panel(name, rows, running, empty, t) {
     .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
       .child(div().font_medium().child(name))
       .when(running > 0, (e) => e.child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${running} running`))))
-    .child(v_flex().id(`${name}-list`).flex_none().max_h(240).overflow_y_scroll().p(6).border_b(1).border_color(t.border)
+    .child(v_flex().id(`${name}-list`).flex_none().max_h(ROWS * ROW + 13).overflow_y_scrollbar().mode("always").p(6).border_b(1).border_color(t.border)
       .children(rows.map((r) => row(r, t)))
       .when(!rows.length, (e) => e.child(div().p(8).text_color(t.dim).child(empty))));
 }
@@ -50,7 +63,6 @@ class Subagents {
     this.agents = []; this.past = []; this.pastAt = 0; this.steps = []; this.open = null; this.loaded = null; this.follow = true;
     this.scroll = ScrollHandle.new();
     this.refresh(cx);
-    cx.timer.every(1500, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
   }
 
   refresh(cx) {
@@ -158,7 +170,6 @@ class Shells {
     this.shells = []; this.open = null; this.text = ""; this.loaded = null; this.columns = 50; this.lines = [];
     this.scroll = VirtualListScrollHandle.new();
     this.refresh(cx);
-    cx.timer.every(1500, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
   }
 
   refresh(cx) {
@@ -239,9 +250,16 @@ class Shells {
 // One mod for both panels, which look alike: props { part: "shells" } is the second.
 export default class Panel extends View {
   init(_props, cx) {
-    this.part = props()?.part === "shells" ? new Shells() : new Subagents();
+    this.id = props()?.part ?? "subagents";
+    this.part = this.id === "shells" ? new Shells() : new Subagents();
     this.part.init(_props, cx);
+    cx.timer.every(1500, (cx) => { if (window()?.visible !== false && open(this.id)) this.part.refresh(cx); });
   }
 
-  render() { return this.part.render(); }
+  render(cx) {
+    const shown = open(this.id);
+    if (shown && this.shown === false) this.part.refresh(cx);
+    this.shown = shown;
+    return this.part.render();
+  }
 }
