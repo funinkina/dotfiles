@@ -15,6 +15,8 @@
     "cmd-]": "agent.next",
     "cmd-[": "agent.prev",
     "cmd-shift-l": "layout.switch",
+    "cmd-j": "my-tabs.waiting",
+    "cmd-shift-j": "my-tabs.back",
     "cmd-n": "space.new",
     "cmd-p": "mod.open:picker",
     "cmd-shift-p": "app.palette",

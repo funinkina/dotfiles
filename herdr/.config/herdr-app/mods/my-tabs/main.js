@@ -1,6 +1,6 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, layoutOptions, settings, focused, exec, appHome } from "herdr";
+import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, layoutOptions, settings, focused, exec, appHome, agents, nextCommand, notify, setBadge } from "herdr";
 
 // Herdr's sidebar.js, inlined: an import can't cross a stow link.
 const SIDEBAR = { id: "sidebar" };
@@ -101,6 +101,11 @@ function savedPanels() {
   return {};
 }
 
+// The agents waiting for you: those that need you, then those that finished unseen, longest wait first.
+const WAITING = ["blocked", "done"];
+export const waiting = (list) => list.filter(a => WAITING.includes(a.status))
+  .sort((a, b) => WAITING.indexOf(a.status) - WAITING.indexOf(b.status) || a.since - b.since);
+
 export default class Tabs extends View {
   init(_props, cx) {
     // Opened as the popup listing tabs scrolled out of view.
@@ -117,7 +122,36 @@ export default class Tabs extends View {
     this.edges = { left: [], right: [] };
     this.running = { subagents: 0, shells: 0 };
     this.count(cx);
-    cx.timer.every(2500, cx => { if (window()?.visible !== false) this.count(cx); });
+    cx.timer.every(2500, cx => { this.watch(); if (window()?.visible !== false) this.count(cx); });
+    if (checking()) return;
+    // Here, not in the sidebar: a hidden mod gets no commands, and the tab bar always shows.
+    cx.spawn(async () => {
+      for (;;) this.jump(await nextCommand());
+    });
+  }
+
+  // The Dock icon's count, and the last two agents in use.
+  watch() {
+    if (checking()) return;
+    const list = agents(), badge = String(waiting(list).length || "");
+    if (badge !== this.badge) setBadge(this.badge = badge);
+    const now = list.find(a => a.focused)?.address;
+    if (now && now !== this.agent) [this.previous, this.agent] = [this.agent, now];
+  }
+
+  jump(command) {
+    this.watch();
+    const list = agents();
+    let to;
+    if (command === "waiting") {
+      const queue = waiting(list);
+      to = queue[(queue.findIndex(a => a.focused) + 1) % queue.length];
+      if (!to || to.focused) return notify({ title: to ? "No other agent is waiting for you" : "No agent is waiting for you" });
+    } else if (command === "back") {
+      // From a file's tab: the agent you left for it.
+      to = list.find(a => a.address === (list.some(b => b.focused) ? this.previous : this.agent));
+    }
+    if (to) run("pane.focus", { pane: to.pane });
   }
 
   // How many subagents and shells the session in use has running.
@@ -288,6 +322,7 @@ export default class Tabs extends View {
   render(cx) {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
+    this.watch();
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
