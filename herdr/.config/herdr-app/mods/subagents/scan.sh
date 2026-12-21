@@ -6,10 +6,12 @@
 #   scan.sh past <terminal>  that session's 50 latest subagents
 #   scan.sh shells <terminal>  that session's shells (shells.py)
 #   scan.sh context <terminal>  what statusline.sh saved of that session's context, for the pane header
+#   scan.sh last <terminal>  what that session asks, or said last: one line, for the notification
+#   scan.sh about <terminal>  for the sidebar: the line of `context`, then that of `last`, or else what it was last told
 #   scan.sh show <file>      a transcript's last 300 steps, one JSON line each
 root=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 # Raw `"type":"x"` only matches real entries: inside message text the quotes are escaped.
-entries() { grep -E '"type":"(user|assistant)"' "$1"; }
+entries() { grep -E '"type":"(user|assistant)"' "$@"; }
 steps='def summary: .description // .file_path // .command // .pattern // .query // .url // .prompt // ([.[] | strings] | first) // "";
   def plain: if type == "string" then . else [.[]? | .text? // empty] | join("\n") end;
   def steps: .type as $who | (.message.content | if type == "string" then [{type: "text", text: .}] else . end)[]
@@ -71,6 +73,37 @@ current=$(session_of "$2")
 id=$([ -n "$current" ] && jq -r '.sessionId // empty' "$current")
 
 if [ "$1" = context ]; then [ -z "$id" ] || cat "$HOME/.cache/claude-context/$id" 2>/dev/null; exit 0; fi
+
+if [ "$1" = last ] || [ "$1" = about ]; then
+  status=$(hc get "$2" --json 2>/dev/null | jq -c '.status // {}')
+  [ -n "$status" ] || status='{}'
+  told= file=/dev/null
+  for found in "$root"/projects/*/"${id:-none}".jsonl; do [ ! -f "$found" ] || file=$found; done
+  # What it is doing now says enough for the sidebar, which asks often.
+  if [ "$1" = about ] && printf '%s' "$status" | jq -e '.state == "working" and (.msg // "") != ""' >/dev/null; then file=/dev/null; fi
+  # Only a transcript's end: a long session's is 100 MB.
+  if [ "$1" = about ]; then
+    printf '%s\n' "$([ -z "$id" ] || cat "$HOME/.cache/claude-context/$id" 2>/dev/null)"
+    told=$(tail -c 4000000 "$file" | grep '"type":"last-prompt"' | tail -n 1 | jq -r '.lastPrompt // ""')
+  fi
+  tail -c 4000000 "$file" | entries | tail -n 40 | jq -rRn --argjson status "$status" --arg told "$told" "$steps"'
+    def line: gsub("\\[(?<text>[^\\]]*)\\]\\([^)]*\\)"; .text) | gsub("[*`]"; "") | sub("^[^\\p{L}\\p{N}]+"; "") | sub("^result: "; "")
+      | if length > 200 then .[:199] + "…" else . end;
+    [inputs | fromjson? | select(.isSidechain != true)] as $all
+    # Asked: the last tool call without a result.
+    | ([$all[] | .message.content | arrays[] | select(.type == "tool_result") | .tool_use_id]) as $answered
+    | ([$all[] | .message.content | arrays[] | select(.type == "tool_use" and (.id | IN($answered[]) | not))] | last) as $call
+    # Said: only when that is the last entry, or the transcript lags behind.
+    | ($all | last | if .type == "assistant" then .message.content | plain else "" end | [splits("\n") | select(test("[\\p{L}\\p{N}]"))] | last // "") as $said
+    | if $status.state == "blocked" and $call then
+        if $call.name == "AskUserQuestion" then $call.input.questions[0].question
+        elif $call.name == "ExitPlanMode" then "Its plan is ready for you"
+        else "Allow \($call.name): \($call.input | summary | tostring | split("\n")[0])" end
+      elif $status.state != "blocked" and ($said | test("\\?\\W*$")) then $said
+      else $status.msg // $said end
+    | if . == "" then $told | split("\n")[0] // "" else . end | line'
+  exit 0
+fi
 
 if [ "$1" = shells ]; then exec python3 "$(dirname "$0")/shells.py" list "$id"; fi
 

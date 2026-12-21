@@ -74,6 +74,29 @@ try {
   const saved = (terminal) => execFileSync("sh", [join(import.meta.dirname, "scan.sh"), "context", terminal], { encoding: "utf8", env: { ...process.env, HOME: root, CLAUDE_CONFIG_DIR: root, PATH: `${root}/bin:${process.env.PATH}` } });
   assert.deepEqual(["t2", "t1", "t3"].map(saved), ["5 1 2 false -\n", "", ""]);
 
+  // The notification's line: what is asked, else what was said last.
+  const status = (state, msg) => writeFileSync(join(root, "bin", "hc"), readFileSync(join(root, "bin", "hc"), "utf8").replace(/"get t5"\) echo '\{(?:"status":\{[^}]*\},)?/, () => `"get t5") echo '{"status":${JSON.stringify({ state, msg })},`));
+  const last = (state, msg, ...lines) => {
+    status(state, msg); writeFileSync(join(root, "projects", "a b", "reopened.jsonl"), lines.join("\n") + "\n");
+    return execFileSync("sh", [join(import.meta.dirname, "scan.sh"), "last", "t5"], { encoding: "utf8", env: { ...process.env, HOME: root, CLAUDE_CONFIG_DIR: root, PATH: `${root}/bin:${process.env.PATH}` } }).trim();
+  };
+  const text = (value) => say("assistant", 1, [{ type: "text", text: value }]), ok = say("user", 1, [{ type: "tool_result", tool_use_id: "q0", content: "ok" }]);
+  assert.equal(last("done", undefined, start, text("Did it.\n\nresult: **Two** [files](x) changed\n")), "Two files changed");
+  assert.equal(last("done", "Two files", start, text("Did it.")), "Two files");
+  assert.equal(last("done", "Two files", start, text("Did it.\n\n- Want me to `push`?")), "Want me to push?");
+  assert.equal(last("done", undefined, text("Old answer"), start), ""); // the answer isn't written yet
+  assert.equal(last("blocked", "x", start, say("assistant", 2, tool("q0", "Read", {})), say("assistant", 1, tool("q1", "AskUserQuestion", { questions: [{ question: "Which?" }] })), ok), "Which?");
+  assert.equal(last("blocked", undefined, start, say("assistant", 1, tool("q1", "Bash", { command: "rm x\ny", description: "Remove x" }))), "Allow Bash: Remove x");
+  assert.equal(last("blocked", "Needs a login", start, text("Old")), "Needs a login");
+  assert.equal(last("done", undefined, text("é".repeat(300))).length, 200);
+  // The sidebar's has the context above it, and falls back to what the session was told.
+  const about = (...lines) => { last(...lines); return execFileSync("sh", [join(import.meta.dirname, "scan.sh"), "about", "t5"], { encoding: "utf8", env: { ...process.env, HOME: root, CLAUDE_CONFIG_DIR: root, PATH: `${root}/bin:${process.env.PATH}` } }); };
+  const prompt = JSON.stringify({ type: "last-prompt", lastPrompt: "Do this\nand that" });
+  assert.equal(about("working", undefined, prompt, start), "\nDo this\n");
+  writeFileSync(join(root, ".cache/claude-context/reopened"), "7 1 2 false -\n");
+  assert.equal(about("working", "Reading", prompt, start), "7 1 2 false -\nReading\n");
+  assert.equal(about("working", undefined, start), "7 1 2 false -\n\n");
+
   // History: this session only, nothing still "running".
   const past = Object.fromEntries(scan("past", "t1").map((a) => [a.title, a]));
   assert.deepEqual(Object.fromEntries(Object.entries(past).map(([k, a]) => [k, a.state])),
@@ -130,7 +153,7 @@ try {
   // Output is cut at the panel's width; tabs go to every eighth column, and an emoji stays whole.
   registerHooks({
     resolve: (name, ctx, next) => (["gpui-kit", "gpui-base", "herdr"].includes(name) ? { url: `stub:${name}`, shortCircuit: true } : next(name, ctx)),
-    load: (url, ctx, next) => (url.startsWith("stub:") ? { format: "module", shortCircuit: true, source: "export class View {} export const appHome = () => ''; export const div = 0, svg = 0, v_flex = 0, h_flex = 0, ScrollHandle = 0, Scrollbar = 0, TextView = 0, VirtualListScrollHandle = 0, v_virtual_list = 0, focused = 0, exec = 0, theme = 0, window = 0, props = 0, run = 0, settings = 0;" } : next(url, { ...ctx, format: "module" })),
+    load: (url, ctx, next) => (url.startsWith("stub:") ? { format: "module", shortCircuit: true, source: "export class View {} export const appHome = () => ''; export const div = 0, svg = 0, v_flex = 0, h_flex = 0, ScrollHandle = 0, Scrollbar = 0, TextView = 0, VirtualListScrollHandle = 0, v_virtual_list = 0, focused = 0, exec = 0, theme = 0, window = 0, props = 0, run = 0, settings = 0, layout = 0;" } : next(url, { ...ctx, format: "module" })),
   });
   const { wrap } = await import("./main.js");
   assert.deepEqual(wrap("abcdef\n\na\tb\n12🙂45\n", 4), ["abcd", "ef", "", "a   ", "    ", "b", "12🙂4", "5"]);

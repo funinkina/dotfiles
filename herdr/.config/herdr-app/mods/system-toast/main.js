@@ -4,7 +4,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, run, theme, agents, checking, exec, home } from "herdr";
+import { props, closeOverlay, run, theme, agents, checking, exec, home, appHome } from "herdr";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
@@ -18,9 +18,12 @@ export default class Toast extends View {
     // The session's name, without the status sign a program puts before it.
     const name = agents().find((a) => a.address === agent)?.title?.replace(/^[^\p{L}\p{N}]+/u, "");
     cx.spawn(async (cx) => {
+      // What it asks or said last. A terminal on another machine has its transcript there.
+      const said = agent.includes("/") ? null : await exec("sh", [`${appHome()}/mods/subagents/scan.sh`, "last", agent], { timeout: 3000 }).catch(() => null);
+      const text = said?.stdout.trim();
       // No sound: Herdr plays its own.
       const r = await exec(`${home()}/Applications/ClaudeNotifier.app/Contents/MacOS/terminal-notifier`, [
-        "-title", name || title, "-message", name ? `${title} · ${body}` : body || " ", "-group", `herdr-${agent}`, "-activate", "dev.herdr.app",
+        "-title", name || title, ...(text ? ["-subtitle", title, "-message", text] : ["-message", name ? `${title} · ${body}` : body || " "]), "-group", `herdr-${agent}`, "-activate", "dev.herdr.app",
         "-execute", `${quote(`${home()}/.local/bin/herdr-app`)} do ${action.name} ${quote(JSON.stringify(action.args))}`,
       ], { timeout: 5000 }).catch(() => null);
       if (r?.code === 0) return closeOverlay(overlay);
