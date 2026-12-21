@@ -116,7 +116,7 @@ globalThis.ran = [];
 for (const id of ["end-t7", "end-t9", "end-t8"]) press(id);
 assert.equal(clicks["space-tab-b"], undefined);
 view.spaces.hovered = "b"; again(); press("space-tab-b"); // its + is there under the pointer
-assert.deepEqual(globalThis.ran.map(([name, args]) => [name, args.command ?? args]), [["tab.close", { id: "one" }], ["pane.close", { pane: "p-t9" }],
+assert.deepEqual(globalThis.ran.map(([name, args]) => [name, args?.command ?? args]), [["my-tabs.close-one", undefined], ["pane.close", { pane: "p-t9" }],
   ["overlay", { name: "pane.close", args: { pane: "p-t8" } }], ["tab.new", { space: "b", folder: "/b/x" }]]);
 globalThis.data.panes = [];
 

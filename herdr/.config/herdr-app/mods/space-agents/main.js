@@ -828,13 +828,13 @@ const rowButton = (t, id, glyph, label, action) => h_flex().id(id).size(20).flex
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
   .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(icon(glyph, 13));
 
-// Ends a terminal: the tab it has to itself, or its pane. Asks first unless it is only a shell.
+// Ends a terminal: the tab it has to itself (the tab bar closes it, and keeps its space), or its pane. Asks first unless it is only a shell.
 function end({ pane, tab, program }, name) {
   const alone = spaces().flatMap(s => s.tabs).find(one => one.id === tab)?.panes === 1;
-  if (program?.shell) return alone ? run("tab.close", { id: tab }) : run("pane.close", { pane });
+  if (program?.shell) return alone ? run(`my-tabs.close-${tab}`) : run("pane.close", { pane });
   openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 180, props: {
     title: `Close ${name}?`, detail: "It is still running, and stops.",
-    command: alone ? { name: "tab.close", args: { id: tab, confirmed: true } } : { name: "pane.close", args: { pane } } } });
+    command: alone ? { name: `my-tabs.close-${tab}` } : { name: "pane.close", args: { pane } } } });
 }
 
 function mark(t, status) {

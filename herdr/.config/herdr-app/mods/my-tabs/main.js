@@ -114,6 +114,12 @@ export default class Tabs extends View {
       this.menu.focus.focus();
       return;
     }
+    // Or as a tab's right-click menu.
+    if (props()?.target) {
+      this.menu = { target: props().target, at: 0, focus: cx.focus_handle() };
+      this.menu.focus.focus();
+      return;
+    }
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
@@ -140,6 +146,7 @@ export default class Tabs extends View {
   }
 
   jump(command) {
+    if (command.startsWith("close")) return this.close(command);
     this.watch();
     const list = agents();
     let to;
@@ -152,6 +159,28 @@ export default class Tabs extends View {
       to = list.find(a => a.address === (list.some(b => b.focused) ? this.previous : this.agent));
     }
     if (to) run("pane.focus", { pane: to.pane });
+  }
+
+  // "close-<tab>", "close" (the tab in use) or "close-pane" (the pane in use). Herdr closes a space
+  // with its last tab, so that one gets a new terminal first, in the same folder.
+  async close(command) {
+    const all = spaces(), here = all.find(s => s.active)?.tabs.find(tab => tab.active);
+    if (command === "close-pane" && here?.panes !== 1) return run("pane.close");
+    const id = ["close", "close-pane"].includes(command) ? here?.id : command.slice("close-".length);
+    const space = all.find(s => s.tabs.some(tab => tab.id === id));
+    if (!space || this.closing === id) return;
+    if (space.tabs.length === 1) {
+      this.closing = id; // a second press must not open a second one
+      let made;
+      // The folder may be gone (a removed worktree): then Herdr chooses.
+      for (const folder of [panes().find(p => p.tab === id && p.cwd)?.cwd ?? space.folder, undefined]) {
+        made = await exec("herdr-app", ["do", "tab.new", JSON.stringify({ space: space.id, folder, focus: space.active })]).catch(e => ({ code: 1, stderr: String(e) }));
+        if (made.code === 0) break;
+      }
+      this.closing = null;
+      if (made.code !== 0) return notify({ title: "Couldn't close the tab", body: made.stderr, level: "error" });
+    }
+    run("tab.close", { id });
   }
 
   // How many subagents and shells the session in use has running.
@@ -288,6 +317,25 @@ export default class Tabs extends View {
     }
   }
 
+  // Herdr's own menu closes the space with its last tab.
+  renderTabMenu(t) {
+    const { target: { id, space }, at, focus } = this.menu;
+    const items = [["Rename", "square-pen", "tab.rename", { id }], ["New tab", "plus", "tab.new", { space }], ["Close", "x", `my-tabs.close-${id}`]];
+    const close = () => closeOverlay(props().overlay), pick = ([, , command, args]) => { close(); run(command, args); };
+    return v_flex().id("tab-menu").track_focus(focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") close();
+        else if (e.key === "enter") pick(items[at]);
+        else if (e.key === "up" || e.key === "down") this.menu.at = (at + (e.key === "down" ? 1 : items.length - 1)) % items.length;
+        else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .children(items.map((item, i) => h_flex().id(`tab-menu-${i}`).h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).cursor_pointer()
+        .when(i === at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).on_click(() => pick(item))
+        .child(svg(`mods/workspace-chrome/${item[1]}.svg`).size(14).flex_none().text_color(t.muted)).child(item[0])));
+  }
+
   renderMenu(t) {
     const close = () => closeOverlay(props().overlay);
     const allPanes = panes();
@@ -321,7 +369,7 @@ export default class Tabs extends View {
 
   render(cx) {
     const t = theme();
-    if (this.menu) return this.renderMenu(t);
+    if (this.menu) return this.menu.target ? this.renderTabMenu(t) : this.renderMenu(t);
     this.watch();
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
@@ -393,7 +441,7 @@ export default class Tabs extends View {
           else run("tab.select", { id: c.id });
         })
         .on_hover((on, cx) => { if (on) this.hovered = c.id; else if (this.hovered === c.id) this.hovered = null; cx.notify(); })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "my-tabs", kind: "popup", width: 200, height: 103, props: { target: { id: c.id, space: space.id } } }); })
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))
@@ -403,7 +451,7 @@ export default class Tabs extends View {
         // Its room is kept on every tab, so that none grows under the pointer.
         .when(!squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().opacity(c.active || this.hovered === c.id ? 1 : 0).text_color((c.active && closeInk) || t.dim).hover(s => s.text_color(ink))
           .accessibility_label("Close tab").tooltip("Close tab")
-          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
+          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.close(`close-${c.id}`); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
         .when(c.active && !compact, el => el.px(9))
         // A rename or status dot on this or an earlier tab can push the active one out.
