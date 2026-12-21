@@ -83,7 +83,7 @@ check `cmd-` there before stowing.
 **`mods/my-tabs`** is the tab bar (closing a Claude tab leaves a new terminal in its place, with the session among the sidebar's past ones; so does closing a space's last tab, where Herdr would close the space), the count on the Dock icon of the agents waiting for you, `cmd-j` (to the
 one that needs you most; again for the next) and `cmd-shift-j` (back to the agent before), plus "Subagents" and "Shells" buttons, top right, with a count while any
 run. **`mods/subagents`** is the panel each opens (`"part": "shells"` in `repos.json` is the second). Subagents, for the Claude session in the focused
-terminal: its subagents (the 50 latest) and the live agents it started with `hc run`, with
+terminal: its subagents (the 50 latest), each with its model, and the live agents it started with `hc run`, with
 the selected one's steps as live text. One that writes nothing for 30 minutes is taken
 for dead and listed as stopped. Only a non-Claude `hc` agent opens as a terminal instead. `scan.sh` (needs `jq`) reads the
 subagents from Claude's own undocumented files in `~/.claude`; if a Claude update empties

@@ -20,7 +20,10 @@ function open(id) {
   return !body || (body.active === id && !find(root, "panel")?.hidden);
 }
 
-const ROW = 41, ROWS = 5;
+const ROW = 50, ROWS = 5;
+
+// "claude-haiku-4-5-20251001" -> "Haiku 4.5"
+export const modelName = (id) => id.replace(/^claude-|-\d{8}$/g, "").replace(/^[a-z]/, (c) => c.toUpperCase()).replace("-", " ").replace(/-/g, ".");
 
 function elapsed(from, to) {
   const s = Math.max(0, Math.round((to - from) / 1000));
@@ -30,17 +33,17 @@ function elapsed(from, to) {
 function mark(state, t) {
   if (state === "running") return svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900);
   const color = state === "done" ? t.ansi2 : state === "stopped" || state === "blocked" || state === "error" ? t.ansi1 : t.dim;
-  return div().w(12).flex_none().flex().justify_center().child(div().size(6).rounded(3).bg(color));
+  return div().size(12).flex_none().flex().items_center().justify_center().child(div().size(6).rounded(3).bg(color));
 }
 
-function row({ id, state, title, detail, time, on, pick }, t) {
+function row({ id, state, title, detail, time, model, on, pick }, t) {
+  const line = (left, right) => h_flex().gap(8).items_center().child(left.flex_1().min_w(0).truncate()).child(div().flex_none().text_size(11).text_color(t.muted).child(right));
   return h_flex().id(`agent-${id}`).h(ROW).px(8).py(5).gap(8).items_start().flex_none().rounded(7).cursor_pointer()
     .when(on, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => pick(cx))
-    .child(div().pt(3).flex_none().child(mark(state, t)))
+    .child(div().pt(4).flex_none().child(mark(state, t)))
     .child(v_flex().flex_1().min_w(0).gap(1)
-      .child(div().truncate().text_color(t.foreground).child(title))
-      .child(div().truncate().text_size(11).text_color(t.dim).child(detail)))
-    .child(div().flex_none().text_size(11).text_color(t.muted).child(time));
+      .child(line(div().text_color(t.foreground).child(title), time))
+      .child(line(div().text_size(11).text_color(t.dim).child(detail), model ?? "")));
 }
 
 // The panel's frame: its title, how many run, and the list.
@@ -140,13 +143,13 @@ class Subagents {
     const t = theme(), now = Date.now();
     const running = this.agents.filter((a) => a.state === "running").length;
     const shown = this.agents.find((a) => a.file === this.open);
-    const about = (a) => [a.type, a.model, a.terminal && `terminal ${a.terminal}`].filter(Boolean).join(" · ");
+    const about = (a) => [a.type, a.terminal && `terminal ${a.terminal}`].filter(Boolean).join(" · ");
     const rows = this.agents.map((a) => ({ id: a.terminal ?? a.file, state: a.state, title: a.title, on: Boolean(a.file) && a.file === this.open,
       time: a.started ? elapsed(a.started, a.state === "running" ? now : a.updated) : "",
-      detail: a.state === "running" && a.step ? a.step : [a.state, a.state !== "running" && a.updated && ago(a.updated, now), about(a)].filter(Boolean).join(" · "), pick: (cx) => this.pick(a, cx) }));
+      detail: a.state === "running" && a.step ? a.step : [a.state, a.state !== "running" && a.updated && ago(a.updated, now), about(a)].filter(Boolean).join(" · "), model: modelName(a.model), pick: (cx) => this.pick(a, cx) }));
     return panel("Subagents", rows, running, this.error || (this.pastAt ? "No subagents in this session" : "Loading…"), t)
       .when(Boolean(shown), (e) => e.child(div().flex_none().px(14).py(7).truncate().text_size(11).text_color(t.dim)
-        .child(about(shown))))
+        .child([about(shown), modelName(shown.model)].filter(Boolean).join(" · "))))
       .child(v_flex().id("subagent-steps").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.scroll).px(14).pb(14).gap(7)
         .children(this.steps.map((s, i) => this.step(s, i, shown?.state === "running", t))));
   }

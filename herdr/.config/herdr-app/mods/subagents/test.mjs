@@ -32,7 +32,7 @@ try {
   session(under, "reopened");
   const start = say("user", 60, "\n<pasted_content id=\"1\">\n<hc from=\"t1\">Do it</hc>");
   agent("live", "running", [JSON.stringify({ type: "attachment", timestamp: at(900), attachment: { type: "queued_command" } }), start, say("user", 59, "<system-reminder>\nnoise\n\nmore</system-reminder>"), say("user", 58, [{ type: "text", text: null }]), say("assistant", 50, tool("t1", "Read", { file_path: "/x" })), say("user", 49, [{ type: "tool_result", tool_use_id: "t1", content: "nope", is_error: true }]),
-    say("assistant", 40, tool("t2", "Bash", { command: "sleep 9", description: "Wait \"a bit\"" })), '{"type":"assistant","half wri']);
+    say("assistant", 40, tool("t2", "Bash", { command: "sleep 9", description: "Wait \"a bit\"" })).replace('"content"', '"model":"claude-haiku-5-5","content"'), '{"type":"assistant","half wri']);
   agent("live", "done", [start, say("assistant", 30, tool("t1", "SubagentHandback", { message: "All good" }))], { finished: true });
   agent("live", "stopped", [start, say("user", 20, [{ type: "text", text: "[Request interrupted by user for tool use]" }])]);
   agent("live", "long-done", [say("user", 5000, "Do it"), say("assistant", 4000, "ok")], { finished: true });
@@ -66,7 +66,8 @@ try {
   const found = Object.fromEntries(scan("live", "t1").slice(1).filter((a) => !a.terminal).map((a) => [a.title, a]));
   assert.deepEqual(Object.fromEntries(Object.entries(found).map(([k, a]) => [k, a.state])), { running: "running", done: "done", stopped: "stopped" });
   const { type, model, step, started } = found.running;
-  assert.deepEqual({ type, model, step }, { type: "Explore", model: "haiku", step: 'Bash Wait "a bit"' });
+  assert.deepEqual({ type, model, step }, { type: "Explore", model: "claude-haiku-5-5", step: 'Bash Wait "a bit"' });
+  assert.equal(found.done.model, "haiku"); // no reply names it: as it was asked for
   assert.ok(Math.abs(started - (now - 60e3)) < 1001);
 
   // The context the status line saved for a session, by the terminal that shows it.
@@ -155,7 +156,8 @@ try {
     resolve: (name, ctx, next) => (["gpui-kit", "gpui-base", "herdr"].includes(name) ? { url: `stub:${name}`, shortCircuit: true } : next(name, ctx)),
     load: (url, ctx, next) => (url.startsWith("stub:") ? { format: "module", shortCircuit: true, source: "export class View {} export const appHome = () => ''; export const div = 0, svg = 0, v_flex = 0, h_flex = 0, ScrollHandle = 0, Scrollbar = 0, TextView = 0, VirtualListScrollHandle = 0, v_virtual_list = 0, focused = 0, exec = 0, theme = 0, window = 0, props = 0, run = 0, settings = 0, layout = 0;" } : next(url, { ...ctx, format: "module" })),
   });
-  const { wrap } = await import("./main.js");
+  const { wrap, modelName } = await import("./main.js");
+  assert.deepEqual(["claude-haiku-4-5-20251001", "claude-fable-5-2", "haiku", ""].map(modelName), ["Haiku 4.5", "Fable 5.2", "Haiku", ""]);
   assert.deepEqual(wrap("abcdef\n\na\tb\n12🙂45\n", 4), ["abcd", "ef", "", "a   ", "    ", "b", "12🙂4", "5"]);
   console.log("ok");
 } finally { process.kill(-shell.pid); rmSync(root, { recursive: true, force: true }); }

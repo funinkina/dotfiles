@@ -44,7 +44,7 @@ describe() {
         # shortcut: one that died without a trace looks like one in a long silent step, so 30 quiet minutes drops both; use a real end marker if Claude adds one.
         and ($times | max) > (now - (if $state == "running" then 1800 else 600 end)) * 1000))
     | {file: $file, bytes: $bytes, state: $state, title: ($m.description // "Subagent"), type: ($m.agentType // ""),
-       model: ($m.model // "" | sub("^claude-"; "")), started: ($times | min), updated: ($times | max),
+       model: ([$all[].message.model? // empty | select(startswith("claude-"))] | last // $m.model // ""), started: ($times | min), updated: ($times | max),
        step: ([$steps[] | select(.kind == "tool")] | last | if . then .name + " " + .text else "" end)}'
 }
 
@@ -120,15 +120,15 @@ jq -cn --arg session "$id" '{session: $session}'
 hc ls --json 2>/dev/null | jq -c --arg parent "$2" '.terminals[] | select(.parent == $parent and .state == "live" and .status)' | while IFS= read -r helper; do
   terminal=$(printf '%s' "$helper" | jq -r .address)
   session=$(session_of "$terminal")
-  file= bytes=0
+  file= bytes=0 model=
   if [ -f "$session" ]; then
     for found in "$root"/projects/*/"$(jq -r .sessionId "$session")".jsonl; do
-      [ -f "$found" ] && file=$found bytes=$(wc -c < "$found")
+      [ -f "$found" ] && file=$found bytes=$(wc -c < "$found") model=$(tail -c 400000 "$found" | grep -oE '"model":"claude-[^"]*"' | tail -n 1 | cut -d '"' -f 4)
     done
   else session=/dev/null; fi
-  printf '%s' "$helper" | jq -c --arg file "$file" --argjson bytes "$bytes" --slurpfile session "$session" \
+  printf '%s' "$helper" | jq -c --arg file "$file" --arg model "$model" --argjson bytes "$bytes" --slurpfile session "$session" \
     '$session[0] as $s | {file: $file, bytes: $bytes, terminal: .address, state: (if .status == "working" then "running" else .status end),
-      title: (.name // .title // .address), type: (.template // .agent // ""), model: "", started: ($s.startedAt // 0), updated: ($s.statusUpdatedAt // 0), step: ""}'
+      title: (.name // .title // .address), type: (.template // .agent // ""), $model, started: ($s.startedAt // 0), updated: ($s.statusUpdatedAt // 0), step: ""}'
 done
 
 [ -n "$id" ] || exit 0
