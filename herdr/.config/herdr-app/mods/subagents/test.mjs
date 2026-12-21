@@ -1,12 +1,13 @@
-// node test.mjs: runs scan.sh on made-up Claude files.
+// node test.mjs: runs scan.sh and shells.py on made-up Claude files.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, chmodSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = mkdtempSync(join(tmpdir(), "subagents-")), now = Date.now();
-const scan = (...args) => execFileSync("sh", [join(import.meta.dirname, "scan.sh"), ...args], { encoding: "utf8", env: { ...process.env, CLAUDE_CONFIG_DIR: root, PATH: `${root}/bin:${process.env.PATH}` } })
+const scan = (...args) => execFileSync("sh", [join(import.meta.dirname, "scan.sh"), ...args], { encoding: "utf8", env: { ...process.env, CLAUDE_CONFIG_DIR: root, XDG_CACHE_HOME: join(root, "cache"), PATH: `${root}/bin:${process.env.PATH}` } })
   .split("\n").filter(Boolean).map((line) => JSON.parse(line));
 const at = (s) => new Date(now - s * 1000).toISOString();
 const say = (type, s, content) => JSON.stringify({ type, timestamp: at(s), message: { content } });
@@ -79,5 +80,54 @@ try {
     { kind: "tool", id: "t2", name: "Bash", text: 'Wait "a bit"' },
   ]);
   assert.equal(scan("show", found.done.file).at(-1).text, "All good");
+
+  // Shells: from the session's own transcript and its subagents', with their ends, read on from where the last read stopped.
+  const main = join(root, "projects", "a b", "live.jsonl"), tasks = join(realpathSync(root), "tasks");
+  mkdirSync(tasks);
+  const call = (id, s, input, name = "Bash") => JSON.stringify({ type: "assistant", timestamp: at(s), message: { content: [{ type: "tool_use", id, name, input }] } });
+  const result = (id, s, toolUseResult) => JSON.stringify({ type: "user", timestamp: at(s), message: { content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] }, toolUseResult });
+  const begun = (name) => ({ stdout: "", backgroundTaskId: name, backgroundOutputPath: join(tasks, `${name}.output`) });
+  const told = (name, status, text) => `<task-notification>\n<task-id>${name}</task-id>\n<status>${status}</status>\n<summary>Background command "x" ${text}</summary>\n</task-notification>`;
+  const queued = (s, content) => JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: at(s), content });
+  const add = (...lines) => appendFileSync(main, lines.join("\n") + "\n");
+  const shells = () => scan("shells", "t1").slice(1).map((s) => [s.id, s.state, s.code, s.title]);
+  for (const [name, text] of [["b1", "one\n"], ["b2", "\x1b[31mred\x1b[0m\r\n10%\r50%\rdone\n\ttab é"], ["b3", ""], ["b4", ""]]) writeFileSync(join(tasks, `${name}.output`), text);
+  add(result("u0", 100, begun("b0")).replace(/"timestamp":"[^"]*"/, '"timestamp":"soon"'), '{"type":"user","timestamp":"x","toolUseResult":{"backgroundTaskId":"b0"},"message":{"content":["odd"]}}');
+  add(call("u1", 100, { command: "make\nmore", description: "Build it" }), result("u1", 99, begun("b1")), call("u2", 90, { command: "sleep 9\nx" }), result("u2", 20, begun("b2")),
+    call("u3", 80, { command: "serve" }), result("u3", 79, begun("b3")), call("u4", 70, { command: "tail -f x", description: "Watch" }, "Monitor"), result("u4", 69, { taskId: "b4", timeoutMs: 5, persistent: false }),
+    call("u5", 60, { command: "gone" }), result("u5", 59, begun("b5")), queued(50, told("b1", "failed", "failed with exit code 2")), queued(49, told("b4", "", "event").replace(/<status>.*<\/status>/, "<event>hi</event>")));
+  agent("live", "with-shell", [start, call("v1", 10, { command: "inner" }), result("v1", 9, begun("b6"))], { finished: true });
+  const writer = spawn("sleep", ["60"], { stdio: ["ignore", openSync(join(tasks, "b2.output"), "a"), "ignore"] });
+  try {
+    assert.deepEqual(shells(), [["b2", "running", null, "sleep 9"], ["b6", "ended", null, "inner"], ["b5", "ended", null, "gone"], ["b4", "ended", null, "Watch"], ["b3", "ended", null, "serve"], ["b1", "error", 2, "Build it"]]);
+    const [, b2, b6, b5] = scan("shells", "t1");
+    assert.ok(Math.abs(b2.started - (now - 90e3)) < 5); // since the call, not since it was moved to the background
+    assert.deepEqual([b2.ended, b2.file, b2.command, b6.subagent, b2.subagent, b5.file], [null, join(tasks, "b2.output"), "sleep 9\nx", true, false, ""]);
+  } finally { writer.kill(); }
+  // Read twice, as when both panels' scans overlap: nothing changes.
+  const once = scan("shells", "t1"), cache = join(root, "cache/claude-shells/live.json");
+  writeFileSync(cache, JSON.stringify({ ...JSON.parse(readFileSync(cache, "utf8")), files: {} }));
+  assert.deepEqual(scan("shells", "t1"), once);
+  // Later: one ends, one is stopped, one's result comes in a later read than its call. A half-written line waits.
+  add(call("u7", 8, { command: "late", description: "Late" })); shells();
+  const half = queued(5, told("b7", "completed", "completed (exit code 0)"));
+  add(queued(7, told("b2", "completed", "completed (exit code 0)")), result("w", 6, { message: "Successfully stopped task: b3 (serve)", task_id: "b3", task_type: "local_bash" }), result("u7", 6, begun("b7")));
+  appendFileSync(main, half.slice(0, 60));
+  assert.deepEqual(shells().map((s) => s.slice(0, 3)), [["b7", "ended", null], ["b6", "ended", null], ["b5", "ended", null], ["b4", "ended", null], ["b3", "stopped", null], ["b2", "done", 0], ["b1", "error", 2]]);
+  appendFileSync(main, half.slice(60) + "\n");
+  assert.deepEqual(shells()[0], ["b7", "done", 0, "Late"]);
+  assert.deepEqual(scan("shells", "t3"), [{ session: "" }]);
+  const show = (file) => execFileSync("python3", [join(import.meta.dirname, "shells.py"), "show", file], { encoding: "utf8" });
+  assert.equal(show(join(tasks, "b2.output")), "red\ndone\n\ttab é");
+  writeFileSync(join(tasks, "b1.output"), "x".repeat(300) + "\n" + "0123456789\n".repeat(20000));
+  assert.match(show(join(tasks, "b1.output")), /^… .*\n0123456789\n/);
+
+  // Output is cut at the panel's width; tabs go to every eighth column, and an emoji stays whole.
+  registerHooks({
+    resolve: (name, ctx, next) => (["gpui-kit", "gpui-base", "herdr"].includes(name) ? { url: `stub:${name}`, shortCircuit: true } : next(name, ctx)),
+    load: (url, ctx, next) => (url.startsWith("stub:") ? { format: "module", shortCircuit: true, source: "export class View {} export const appHome = () => ''; export const div = 0, svg = 0, v_flex = 0, h_flex = 0, ScrollHandle = 0, Scrollbar = 0, TextView = 0, VirtualListScrollHandle = 0, v_virtual_list = 0, focused = 0, exec = 0, theme = 0, window = 0, props = 0, run = 0, settings = 0;" } : next(url, { ...ctx, format: "module" })),
+  });
+  const { wrap } = await import("./main.js");
+  assert.deepEqual(wrap("abcdef\n\na\tb\n12🙂45\n", 4), ["abcd", "ef", "", "a   ", "    ", "b", "12🙂4", "5"]);
   console.log("ok");
 } finally { process.kill(-shell.pid); rmSync(root, { recursive: true, force: true }); }

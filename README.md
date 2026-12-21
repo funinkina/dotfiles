@@ -73,13 +73,16 @@ npx esbuild@0.25.0 src/main.js --bundle --format=esm --charset=utf8 --target=es2
 `keys.json` holds all of Herdr's shortcuts, the Files panel's included, written for a Mac: on Linux,
 check `cmd-` there before stowing.
 
-**`mods/my-tabs`** is the tab bar plus a "Subagents" button, top right, with a count while any
-run. **`mods/subagents`** is the panel it opens, for the Claude session in the focused
+**`mods/my-tabs`** is the tab bar plus "Subagents" and "Shells" buttons, top right, with a count while any
+run. **`mods/subagents`** is the panel each opens (`"part": "shells"` in `repos.json` is the second). Subagents, for the Claude session in the focused
 terminal: its subagents (the 50 latest) and the live agents it started with `hc run`, with
 the selected one's steps as live text. One that writes nothing for 30 minutes is taken
 for dead and listed as stopped. Only a non-Claude `hc` agent opens as a terminal instead. `scan.sh` (needs `jq`) reads the
 subagents from Claude's own undocumented files in `~/.claude`; if a Claude update empties
-the list, look there first.
+the list, look there first. Shells lists the same session's background commands and monitors (the 50 latest, its
+subagents' included), with the selected one's command and live output. `shells.py` finds them in the transcripts,
+keeps what it read in `~/.cache/claude-shells`, and takes one for running while a process (`lsof`) still writes its output.
+Claude keeps the output in `/tmp`, so a restart can clear it. Commands that Claude waits for aren't listed.
 
 **`mods/space-agents`** replaces the sidebar's separate Spaces and Agents lists with one:
 each space with its agents indented under it, an agent's helpers under that, then its other terminals.

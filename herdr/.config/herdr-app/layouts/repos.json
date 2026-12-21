@@ -360,6 +360,17 @@
                               "bare": true
                             }
                           }
+                        },
+                        {
+                          "id": "shells",
+                          "type": "block",
+                          "content": {
+                            "mod": "subagents",
+                            "props": {
+                              "bare": true,
+                              "part": "shells"
+                            }
+                          }
                         }
                       ],
                       "active": "files"
