@@ -1,8 +1,8 @@
 // Herdr's pane header, plus a Claude session's context and prompt cache, which
-// ~/.claude/statusline.sh saves to ~/.cache/claude-context/<terminal>.
+// ~/.claude/statusline.sh saves to ~/.cache/claude-context/<session>.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, readTextFile, window } from "herdr";
+import { panes, props, run, theme, home, exec, appHome, window } from "herdr";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -60,9 +60,9 @@ export default class Pane extends View {
   // Only here: a terminal on another machine ("machine/t2") has its file there.
   read(cx) {
     const p = panes().find((p) => p.pane === this.pane);
-    const file = p?.app === "claude-code" && !p.terminal.includes("/") ? `${home()}/.cache/claude-context/${p.terminal}` : null;
+    const here = p?.app === "claude-code" && !p.terminal.includes("/");
     cx.spawn(async (cx) => {
-      const text = file && await readTextFile(file).catch(() => null);
+      const text = here ? (await exec("sh", [`${appHome()}/mods/subagents/scan.sh`, "context", p.terminal]).catch(() => null))?.stdout : null;
       const parts = context(text, Date.now());
       if (JSON.stringify(parts) === JSON.stringify(this.context ?? [])) return;
       this.context = parts;

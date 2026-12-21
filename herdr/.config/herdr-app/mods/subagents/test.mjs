@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = mkdtempSync(join(tmpdir(), "subagents-")), now = Date.now();
-const scan = (...args) => execFileSync("sh", [join(import.meta.dirname, "scan.sh"), ...args], { encoding: "utf8", env: { ...process.env, CLAUDE_CONFIG_DIR: root, XDG_CACHE_HOME: join(root, "cache"), PATH: `${root}/bin:${process.env.PATH}` } })
+const scan = (...args) => execFileSync("sh", [join(import.meta.dirname, "scan.sh"), ...args], { encoding: "utf8", env: { ...process.env, HOME: root, CLAUDE_CONFIG_DIR: root, XDG_CACHE_HOME: join(root, "cache"), PATH: `${root}/bin:${process.env.PATH}` } })
   .split("\n").filter(Boolean).map((line) => JSON.parse(line));
 const at = (s) => new Date(now - s * 1000).toISOString();
 const say = (type, s, content) => JSON.stringify({ type, timestamp: at(s), message: { content } });
@@ -68,6 +68,11 @@ try {
   const { type, model, step, started } = found.running;
   assert.deepEqual({ type, model, step }, { type: "Explore", model: "haiku", step: 'Bash Wait "a bit"' });
   assert.ok(Math.abs(started - (now - 60e3)) < 1001);
+
+  // The context the status line saved for a session, by the terminal that shows it.
+  mkdirSync(join(root, ".cache/claude-context"), { recursive: true }); writeFileSync(join(root, ".cache/claude-context/other"), "5 1 2 false -\n");
+  const saved = (terminal) => execFileSync("sh", [join(import.meta.dirname, "scan.sh"), "context", terminal], { encoding: "utf8", env: { ...process.env, HOME: root, CLAUDE_CONFIG_DIR: root, PATH: `${root}/bin:${process.env.PATH}` } });
+  assert.deepEqual(["t2", "t1", "t3"].map(saved), ["5 1 2 false -\n", "", ""]);
 
   // History: this session only, nothing still "running".
   const past = Object.fromEntries(scan("past", "t1").map((a) => [a.title, a]));

@@ -5,6 +5,7 @@
 #                            they're Claude, a `file`: one JSON line each
 #   scan.sh past <terminal>  that session's 50 latest subagents
 #   scan.sh shells <terminal>  that session's shells (shells.py)
+#   scan.sh context <terminal>  what statusline.sh saved of that session's context, for the pane header
 #   scan.sh show <file>      a transcript's last 300 steps, one JSON line each
 root=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 # Raw `"type":"x"` only matches real entries: inside message text the quotes are escaped.
@@ -68,6 +69,8 @@ session_of() {
 
 current=$(session_of "$2")
 id=$([ -n "$current" ] && jq -r '.sessionId // empty' "$current")
+
+if [ "$1" = context ]; then [ -z "$id" ] || cat "$HOME/.cache/claude-context/$id" 2>/dev/null; exit 0; fi
 
 if [ "$1" = shells ]; then exec python3 "$(dirname "$0")/shells.py" list "$id"; fi
 

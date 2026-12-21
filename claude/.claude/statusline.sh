@@ -35,6 +35,7 @@ read_fields() {
       , (.prompt_cache.warm                      // "" | tostring)
       , (.prompt_cache.expires_at                // "" | tostring)
       , (.exceeds_200k_tokens                    // false | tostring)
+      , .session_id                                      // ""
       ] | .[]' 2>/dev/null
   else
     python3 -c '
@@ -79,23 +80,24 @@ print("\n".join([
     str(g("prompt_cache", "warm", default="")).lower(),
     str(g("prompt_cache", "expires_at", default="")),
     "true" if g("exceeds_200k_tokens", default=False) else "false",
+    str(g("session_id", default="")),
 ]))
 ' 2>/dev/null
   fi
 }
 
-DEFAULTS=("?" "" "false" "$PWD" 0 0 0 200000 0 0 0 0 "" "" "" "" "" "" "" "" false)
+DEFAULTS=("?" "" "false" "$PWD" 0 0 0 200000 0 0 0 0 "" "" "" "" "" "" "" "" false "")
 F=("${DEFAULTS[@]}")
 n=0
 while IFS= read -r line; do F[$n]=$line; n=$((n + 1)); done < <(printf '%s' "$input" | read_fields)
 
-((n >= 21)) || F=("${DEFAULTS[@]}")
+((n >= 22)) || F=("${DEFAULTS[@]}")
 
 model=${F[0]} effort=${F[1]} fast=${F[2]} dir=${F[3]}
 pct=${F[4]} tin=${F[5]} tout=${F[6]} ctxmax=${F[7]}
 cost=${F[8]} durms=${F[9]} added=${F[10]} removed=${F[11]}
 rl5=${F[12]} rl7=${F[13]} agent=${F[14]} pr=${F[15]}
-rs5=${F[16]} rs7=${F[17]} cwarm=${F[18]} cexp=${F[19]} big=${F[20]}
+rs5=${F[16]} rs7=${F[17]} cwarm=${F[18]} cexp=${F[19]} big=${F[20]} session=${F[21]}
 now=$(date +%s)
 [[ -n $dir ]] || dir=$PWD
 
@@ -156,12 +158,13 @@ l1+="  ${BLU}${dir/#$HOME/$TILDE}${R}"
 [[ -n $pr ]]    && l1+="  ${CYN}#${pr}${R}"
 [[ -n $agent ]] && l1+="  ${D}[${agent}]${R}"
 
-# Herdr's pane header shows this terminal's context and cache, and its sidebar the limits.
+# Herdr's pane header shows the session's context and cache, and its sidebar the limits. Saved by session: a
+# background one's HC_TERMINAL_ID is the terminal Claude's daemon started in, not the one that shows it.
 if [[ -n ${HC_TERMINAL_ID:-} ]]; then
   ctx=$HOME/.cache/claude-context
   [[ -z $cexp || $cwarm == true ]] || cexp=0
-  mkdir -p "$ctx" && printf '%s %s %s %s %s\n' "$pct" "$tin" "$ctxmax" "$big" "${cexp:--}" > "$ctx/$HC_TERMINAL_ID.$$" &&
-    mv "$ctx/$HC_TERMINAL_ID.$$" "$ctx/$HC_TERMINAL_ID"
+  [[ -n $session ]] && mkdir -p "$ctx" && printf '%s %s %s %s %s\n' "$pct" "$tin" "$ctxmax" "$big" "${cexp:--}" > "$ctx/$session.$$" &&
+    mv "$ctx/$session.$$" "$ctx/$session"
   printf '%s\n' "$l1"
   exit
 fi

@@ -100,7 +100,7 @@ Claude session on this machine replies. Fable's comes from Claude's own cache in
 `~/.claude.json`, which it refreshes less often.
 
 **`mods/pane-header`** is the pane header without its hover buttons, plus, for a Claude session, its context and how long the
-prompt cache stays warm. `statusline.sh` saves them per terminal to `~/.cache/claude-context`; inside
+prompt cache stays warm. `statusline.sh` saves them per session to `~/.cache/claude-context`; inside
 Herdr it prints only its first row, as the rest is in this header and the sidebar.
 
 **`mods/system-toast`** (chosen by `"toast"` in `repos.json`) sends an agent's alert, when it finishes
