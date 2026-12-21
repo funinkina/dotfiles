@@ -161,24 +161,26 @@ export default class Tabs extends View {
     if (to) run("pane.focus", { pane: to.pane });
   }
 
-  // "close-<tab>", "close" (the tab in use) or "close-pane" (the pane in use). Herdr closes a space
-  // with its last tab, so that one gets a new terminal first, in the same folder.
+  // "close-<tab>", "close" (the tab in use) or "close-pane" (the pane in use). A new terminal in the same
+  // folder takes the place of an agent's tab, and of a space's last one: Herdr closes the space with it.
   async close(command) {
     const all = spaces(), here = all.find(s => s.active)?.tabs.find(tab => tab.active);
     if (command === "close-pane" && here?.panes !== 1) return run("pane.close");
     const id = ["close", "close-pane"].includes(command) ? here?.id : command.slice("close-".length);
     const space = all.find(s => s.tabs.some(tab => tab.id === id));
     if (!space || this.closing === id) return;
-    if (space.tabs.length === 1) {
+    const tab = space.tabs.find(tab => tab.id === id);
+    if (space.tabs.length === 1 || tab.panes === 1 && agents().some(a => a.tab === id)) {
       this.closing = id; // a second press must not open a second one
       let made;
       // The folder may be gone (a removed worktree): then Herdr chooses.
       for (const folder of [panes().find(p => p.tab === id && p.cwd)?.cwd ?? space.folder, undefined]) {
-        made = await exec("herdr-app", ["do", "tab.new", JSON.stringify({ space: space.id, folder, focus: space.active })]).catch(e => ({ code: 1, stderr: String(e) }));
+        made = await exec("herdr-app", ["do", "tab.new", JSON.stringify({ space: space.id, folder, focus: space.active && tab.active })]).catch(e => ({ code: 1, stderr: String(e) }));
         if (made.code === 0) break;
       }
       this.closing = null;
       if (made.code !== 0) return notify({ title: "Couldn't close the tab", body: made.stderr, level: "error" });
+      if (space.tabs.length > 1) run("tab.move", { id: JSON.parse(made.stdout).tab, index: tab.index });
     }
     run("tab.close", { id });
   }

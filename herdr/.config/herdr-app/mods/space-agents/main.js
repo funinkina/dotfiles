@@ -1163,7 +1163,15 @@ class PastList {
     try { this.open = new Set(JSON.parse(localStorage.getItem("past.open") ?? "[]")); } catch { this.open = new Set(); }
     if (!persist) return;
     this.read(cx);
-    cx.timer.every(10000, cx => { if (window()?.visible) this.read(cx); });
+    let due = 10, before = 0;
+    cx.timer.every(1000, cx => {
+      const now = agents().length;
+      if (now < before) due = 2; // one ended: its session is listed once its program is gone
+      before = now;
+      if (--due > 0 || !window()?.visible) return;
+      due = 10;
+      this.read(cx);
+    });
   }
 
   read(cx) {

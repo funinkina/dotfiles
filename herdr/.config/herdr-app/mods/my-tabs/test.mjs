@@ -36,13 +36,13 @@ list = [agent("d", "idle", 5)];
 assert.deepEqual(go("waiting"), ["badge ", "No agent is waiting for you"]);
 assert.deepEqual(go("back"), []); // the one before is gone
 
-// Closing: a space's last tab gets a new terminal first, or stays if there is none.
+// Closing: an agent's tab and a space's last one get a new terminal in their place, or stay if there is none.
 let model, made, fails;
-const close = async (command, tabs, { panes = 1, cwd = "/work/app" } = {}) => {
+const close = async (command, tabs, { panes = 1, cwd = "/work/app", agent } = {}) => {
   did = []; made = [];
-  model = [{ id: "s1", active: true, folder: "/made", tabs: tabs.map((id, i) => ({ id, active: i === 0, panes })) }, { id: "s2", active: false, folder: "/other", tabs: [{ id: "z", active: true, panes: 1 }] }];
-  Object.assign(fake, { spaces: () => model, panes: () => [{ tab: "a", cwd }], run: (name, args) => did.push([name, args?.id]), notify: ({ title }) => did.push(title),
-    exec: async (_cmd, [, , json]) => { made.push(JSON.parse(json)); return fails(made.at(-1)) ? { code: 1, stderr: "no" } : { code: 0, stdout: "{}" }; } });
+  model = [{ id: "s1", active: true, folder: "/made", tabs: tabs.map((id, i) => ({ id, index: i + 1, active: i === 0, panes })) }, { id: "s2", active: false, folder: "/other", tabs: [{ id: "z", active: true, panes: 1 }] }];
+  Object.assign(fake, { agents: () => agent ? [{ tab: agent }] : [], spaces: () => model, panes: () => [{ tab: "a", cwd }], run: (name, args) => did.push([name, args?.id, ...(args?.index ? [args.index] : [])]), notify: ({ title }) => did.push(title),
+    exec: async (_cmd, [, , json]) => { made.push(JSON.parse(json)); return fails(made.at(-1)) ? { code: 1, stderr: "no" } : { code: 0, stdout: '{"tab":"new"}' }; } });
   await Promise.all([bar.jump(command), bar.jump(command)]);
   return [did, made];
 };
@@ -51,6 +51,9 @@ fails = () => false;
 assert.deepEqual(await close("close", ["a"]), [[["tab.close", "a"]], [{ space: "s1", folder: "/work/app", focus: true }]]); // pressed twice, once made
 assert.deepEqual(await close("close-z", ["a"]), [[["tab.close", "z"]], [{ space: "s2", folder: "/other", focus: false }]]);
 assert.deepEqual((await close("close-b", ["a", "b"]))[1], []);
+assert.deepEqual(await close("close-b", ["a", "b"], { agent: "b" }), [[["tab.move", "new", 2], ["tab.close", "b"]], [{ space: "s1", folder: "/made", focus: false }]]);
+assert.deepEqual((await close("close", ["a", "b"], { agent: "a" }))[1], [{ space: "s1", folder: "/work/app", focus: true }]);
+assert.deepEqual((await close("close-a", ["a", "b"], { agent: "a", panes: 2 }))[1], []); // beside another pane
 assert.deepEqual((await close("close-pane", ["a"], { panes: 2 }))[0][0], ["pane.close", undefined]);
 assert.deepEqual((await close("close-pane", ["a"]))[0], [["tab.close", "a"]]);
 fails = ({ folder }) => folder; // the folder is gone

@@ -80,7 +80,7 @@ npx esbuild@0.25.0 src/main.js --bundle --format=esm --charset=utf8 --target=es2
 `keys.json` holds all of Herdr's shortcuts, the Files panel's included, written for a Mac: on Linux,
 check `cmd-` there before stowing.
 
-**`mods/my-tabs`** is the tab bar (closing a space's last tab opens a new terminal in it, where Herdr would close the space), the count on the Dock icon of the agents waiting for you, `cmd-j` (to the
+**`mods/my-tabs`** is the tab bar (closing a Claude tab leaves a new terminal in its place, with the session among the sidebar's past ones; so does closing a space's last tab, where Herdr would close the space), the count on the Dock icon of the agents waiting for you, `cmd-j` (to the
 one that needs you most; again for the next) and `cmd-shift-j` (back to the agent before), plus "Subagents" and "Shells" buttons, top right, with a count while any
 run. **`mods/subagents`** is the panel each opens (`"part": "shells"` in `repos.json` is the second). Subagents, for the Claude session in the focused
 terminal: its subagents (the 50 latest) and the live agents it started with `hc run`, with
