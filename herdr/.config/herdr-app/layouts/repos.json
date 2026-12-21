@@ -237,7 +237,7 @@
           "id": "claude-usage",
           "type": "block",
           "size": {
-            "px": 172
+            "px": 108
           },
           "content": {
             "mod": "claude-usage"

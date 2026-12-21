@@ -48,17 +48,14 @@ export default class ClaudeUsage extends View {
 
   limit(t, { name, used, elapsed, resets, left }, now) {
     const color = used >= 85 ? t.ansi1 : used >= 60 ? t.ansi3 : t.ansi2;
-    return v_flex().id(`limit-${name}`).gap(3)
-      .when(Boolean(resets), (e) => e.tooltip(`${used}% used, ${Math.round(elapsed)}% of the time gone`))
-      .child(h_flex().gap(8).items_center()
-        .child(div().w(34).flex_none().text_color(t.muted).child(name))
-        .child(div().relative().flex_1().h(6).rounded(3).bg(t.selected)
-          .child(div().h_full().w(`${Math.min(100, used ?? 0)}%`).rounded(3).bg(color))
-          .when(Boolean(resets), (e) => e.child(div().absolute().top(-3).left(`${elapsed}%`).w(2).h(12).rounded(1).bg(t.foreground))))
-        .child(div().w(32).flex_none().text_right().text_color(t.foreground).child(used === null ? "–" : `${used}%`)))
-      .child(h_flex().pl(42).justify_between().text_size(11).text_color(t.dim)
-        .child(resets ? `Resets ${clock(resets, now)}` : used === null ? "No data yet" : "Starts with your next message")
-        .when(Boolean(resets), (e) => e.child(`${until(left)} left`)));
+    return h_flex().id(`limit-${name}`).gap(8).items_center()
+      .tooltip(resets ? `Resets ${clock(resets, now)}, in ${until(left)} · ${Math.round(elapsed)}% of the time gone` : used === null ? "No data yet" : "Starts with your next message")
+      .child(div().w(34).flex_none().text_color(t.muted).child(name))
+      .child(div().relative().flex_1().h(6).rounded(3).bg(t.selected)
+        .child(div().h_full().w(`${Math.min(100, used ?? 0)}%`).rounded(3).bg(color))
+        .when(Boolean(resets), (e) => e.child(div().absolute().top(-3).left(`${elapsed}%`).w(2).h(12).rounded(1).bg(t.foreground))))
+      .child(div().w(32).flex_none().text_right().text_color(t.foreground).child(used === null ? "–" : `${used}%`))
+      .child(div().w(62).flex_none().whitespace_nowrap().text_right().text_size(11).text_color(t.dim).child(resets ? clock(resets, now) : ""));
   }
 
   render() {
