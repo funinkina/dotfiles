@@ -7,12 +7,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const stubs = { "gpui-kit": "export class View {} export const div = null, svg = null, image = null;", "gpui-base": "export const h_flex = null;",
-  herdr: "export const panes = null, props = null, run = null, theme = null, home = null, readTextFile = null, window = null;" };
+  herdr: "export const run = null, theme = null, window = null, panes = () => fake.panes, props = () => ({ pane: 'p' }), home = () => '~', readTextFile = async (f) => fake.files[f] ?? null;" };
 registerHooks({
   resolve: (name, ctx, next) => (name in stubs ? { url: `stub:${name}`, shortCircuit: true } : next(name, ctx)),
   load: (url, ctx, next) => (url.startsWith("stub:") ? { format: "module", source: stubs[url.slice(5)], shortCircuit: true } : next(url, { ...ctx, format: "module" })),
 });
-const { context } = await import("./main.js");
+globalThis.fake = { files: { "~/.cache/claude-context/t1k": "80 319745 1000000 true -", "~/.cache/claude-context/box/t2": "1 1 1 false -" } };
+const { default: Pane, context } = await import("./main.js");
+
+// Terminals are t1 … t9, ta … tz, t10, …; one on another machine has no file here.
+for (const [terminal, first] of [["t1k", "80%"], ["box/t2", undefined], ["t9", undefined]]) {
+  fake.panes = [{ pane: "p", app: "claude-code", terminal }];
+  const pane = new Pane(); let work;
+  pane.init({}, { notify() {}, timer: { every() {} }, spawn(run) { work = run(this); } }); await work;
+  assert.equal(pane.context?.[0][0], first);
+}
 
 const top = mkdtempSync(join(tmpdir(), "pane-header-")), now = Date.now(), s = Math.floor(now / 1000);
 try {

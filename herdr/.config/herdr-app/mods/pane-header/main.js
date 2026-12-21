@@ -60,7 +60,7 @@ export default class Pane extends View {
   // Only here: a terminal on another machine ("machine/t2") has its file there.
   read(cx) {
     const p = panes().find((p) => p.pane === this.pane);
-    const file = p?.app === "claude-code" && /^t\d+$/.test(p.terminal) ? `${home()}/.cache/claude-context/${p.terminal}` : null;
+    const file = p?.app === "claude-code" && !p.terminal.includes("/") ? `${home()}/.cache/claude-context/${p.terminal}` : null;
     cx.spawn(async (cx) => {
       const text = file && await readTextFile(file).catch(() => null);
       const parts = context(text, Date.now());
@@ -79,8 +79,8 @@ export default class Pane extends View {
     const base = theme();
     const background = p.program_background;
     const t = background ? programInk(base, background) : base;
-    // A program that sets no title leaves the terminal's address ("t16"): that isn't a name.
-    const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
+    // A program that sets no title leaves the terminal's address ("t16", "t1k"): that isn't a name.
+    const title = p.title && p.title !== p.terminal && !/^t\d\w*$/.test(p.title) ? p.title : null;
     const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
     const st = p.status;
