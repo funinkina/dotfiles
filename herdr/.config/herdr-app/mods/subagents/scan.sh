@@ -26,7 +26,8 @@ fi
 describe() {
   file=$1 meta=${1%.jsonl}.meta.json
   [ -f "$file" ] && [ -f "$meta" ] || return 0
-  { head -n 1 "$file"; entries "$file" | tail -n 6; } | jq -cRn --arg file "$file" --argjson bytes "$(wc -c < "$file")" \
+  # Its first message, not its first line: that can be an older one of the main session's.
+  { entries "$file" | head -n 1; entries "$file" | tail -n 6; } | jq -cRn --arg file "$file" --argjson bytes "$(wc -c < "$file")" \
     --slurpfile session "$2" --slurpfile meta "$meta" --argjson past "$3" "$steps"'
     def ms: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 * 1000;
     [inputs | fromjson?] as $all | $session[0] as $s | $meta[0] as $m | [$all[] | .timestamp // empty | ms] as $times
@@ -46,15 +47,22 @@ describe() {
 # session_of <terminal>: the file in sessions/ of the Claude it runs.
 session_of() {
   info=$(hc get "$1" --json 2>/dev/null)
-  session=$root/sessions/$(printf '%s' "$info" | jq -r '.foreground.pid // "none"').json
-  if [ -f "$session" ]; then echo "$session"; return; fi
-  # A background session runs outside the terminal, which shows its name as the title.
-  title=$(printf '%s' "$info" | jq -r 'select(.foreground.argv[0] // "" | endswith("claude")) | .title // empty')
-  [ -n "$title" ] || return
+  leader=$(printf '%s' "$info" | jq -r '.foreground.pid // empty')
+  [ -n "$leader" ] || return
+  # A reopened session (`claude --resume` in a new tab) runs under the shell that started it, in its process group.
+  for pid in "$leader" $(ps -axo pid=,pgid= | awk -v group="$leader" '$2 == group { print $1 }'); do
+    if [ -f "$root/sessions/$pid.json" ]; then echo "$root/sessions/$pid.json"; return; fi
+  done
+  # A background session runs outside the terminal. Its status last changed at the very moment the terminal's did;
+  # should that be changing right now, its name is the terminal's title.
+  at=$(printf '%s' "$info" | jq 'select((.foreground.argv // []) | any(. == "claude" or endswith("/claude"))) | .status_ms // 0')
+  [ -n "$at" ] || return
+  title=$(printf '%s' "$info" | jq -r '.title // empty')
   for session in "$root"/sessions/*.json; do
     [ -f "$session" ] && kill -0 "$(basename "$session" .json)" 2>/dev/null || continue
-    jq -r --arg title "$title" --arg file "$session" 'select(.kind == "bg" and .name == $title) | "\(.updatedAt // 0) \($file)"' "$session"
-  done | sort -rn | head -n 1 | cut -d ' ' -f 2-
+    jq -r --argjson at "$at" --arg title "$title" --arg file "$session" 'select(.kind == "bg") | (.statusUpdatedAt == $at) as $same
+      | select($same or ($title != "" and .name == $title)) | "\(if $same then 1 else 0 end) \(.updatedAt // 0) \($file)"' "$session"
+  done | sort -k 1,1rn -k 2,2rn | head -n 1 | cut -d ' ' -f 3-
 }
 
 current=$(session_of "$2")
