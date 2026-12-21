@@ -14,7 +14,6 @@
     "cmd-alt-[": "space.prev",
     "cmd-]": "agent.next",
     "cmd-[": "agent.prev",
-    "cmd-shift-l": "layout.switch",
     "cmd-j": "my-tabs.waiting",
     "cmd-shift-j": "my-tabs.back",
     "cmd-n": "space.new",
@@ -38,6 +37,7 @@
     "cmd-/": "app.help",
     "cmd-shift-/": "app.help",
     "cmd-b": "layout.toggle:sidebar",
+    "cmd-alt-b": "layout.toggle:panel",
     "f7": "repo-changes.next-change",
     "shift-f7": "repo-changes.previous-change",
     "cmd-=": "app.zoom_in",
@@ -61,8 +61,7 @@
     "ctrl-6": "space.select:6",
     "ctrl-7": "space.select:7",
     "ctrl-8": "space.select:8",
-    "ctrl-9": "space.select:9",
-    "cmd-z": "file-explorer.undo"
+    "ctrl-9": "space.select:9"
   },
   "terminal": {
     "cmd-f": "terminal.search",
@@ -78,6 +77,7 @@
     "cmd-backspace": "send:\u0015"
   },
   "mod:file-explorer": {
+    "cmd-z": "file-explorer.undo",
     "cmd-alt-c": "file-explorer.copy-path",
     "cmd-alt-shift-c": "file-explorer.copy-relative-path",
     "cmd-backspace": "file-explorer.delete"
