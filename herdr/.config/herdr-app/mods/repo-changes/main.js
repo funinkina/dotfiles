@@ -1,7 +1,7 @@
 // src/main.js
 import { View, div as div2, image } from "gpui-kit";
 import { v_flex as v_flex2, h_flex as h_flex2, Editor, EditorState, Scrollbar as Scrollbar2, ScrollHandle, TextView, VirtualListScrollHandle, v_virtual_list as v_virtual_list2 } from "gpui-base";
-import { spaces as spaces2, panes, appHome as appHome2, exec as exec3, readTextFile as readTextFile2, theme, settings as settings2, window, props } from "herdr";
+import { spaces as spaces2, panes, appHome as appHome2, exec as exec3, readTextFile as readTextFile2, theme, settings as settings2, window, props, checking, nextCommand } from "herdr";
 
 // open.js
 import { spaces, shared, setShared, run, exec, notify } from "herdr";
@@ -174,6 +174,7 @@ var ADD = "#2ea043";
 var DEL = "#f85149";
 var RULER = 12;
 var MARK = 3;
+var ABOVE = 8;
 var SLASH = new Set("js jsx mjs cjs ts tsx mts cts go rs java kt swift c h cc cpp hpp cs php dart proto json jsonc css scss less".split(" "));
 var HASH = new Set("py rb sh bash zsh fish yaml yml toml conf tf".split(" "));
 var KEYWORDS = new Set("abstract and as async await break case catch class const continue def default defer del do elif else enum except export extends extern final finally fn for from func function go if impl implements import in instanceof interface is lambda let loop match mod mut namespace new not or override package pass private protected pub public raise readonly return select static struct super switch then throw trait try type typeof unsafe use var void where while with yield".split(" "));
@@ -296,6 +297,14 @@ var FileTab = class extends View {
     this.markdown = isMarkdown(this.file.path);
     this.rendered = !this.file.changes && !this.file.range;
     this.refresh(cx);
+    if (!checking()) cx.spawn(async (cx2) => {
+      for (; ; ) {
+        const command = await nextCommand();
+        if (command === "next-change") this.step(1);
+        if (command === "previous-change") this.step(-1);
+        cx2.notify();
+      }
+    });
     if (this.file.range) return;
     cx.timer.every(3e3, (cx2) => {
       if (window()?.active !== false && this.shown()) this.refresh(cx2);
@@ -396,8 +405,27 @@ var FileTab = class extends View {
     const first = this.rows.findIndex(({ kind }) => kind === "+" || kind === "-");
     if (first >= 0) {
       this.placed = true;
-      this.scroll.scroll_to_item(Math.max(0, first - 8));
+      this.goTo(first);
     }
+  }
+  goTo(row) {
+    this.change = row;
+    this.scroll.scroll_to_item(Math.max(0, row - ABOVE));
+  }
+  // To the next (1) or previous (-1) change, from the last one gone to, or once scrolled away, from what is at the top. Removed and added rows that touch are one.
+  step(by) {
+    if (this.sheet || this.pieces && this.rendered) return;
+    let last = -1;
+    const starts = this.marks.filter((m) => {
+      const apart = m.at > last;
+      last = Math.max(last, m.end);
+      return apart;
+    }).map((m) => m.at);
+    const top = this.scroll.offset().y, height = rowHeight(settings2().font_size), end = this.scroll.content_size().height - this.scroll.viewport_size().height;
+    const there = Math.max(0, Math.min((this.change - ABOVE) * height, end));
+    const here = Math.abs(top - there) < 2 ? this.change : top > 0 ? top / height + ABOVE : -1;
+    const to = by > 0 ? starts.find((at) => at > here) : starts.findLast((at) => at < here);
+    if (to !== void 0) this.goTo(to);
   }
   dir() {
     return `${this.file.root}/${this.file.path}`.replace(/\/[^/]*$/, "");
@@ -433,7 +461,10 @@ var FileTab = class extends View {
   // As in VS Code: removed on the left half, added on the right. A file shorter than the pane marks its own rows.
   ruler(size) {
     const part = (rows) => `${rows / this.rows.length * 100}%`;
-    return div2().absolute().top(0).right(0).bottom(MARK).w(RULER).max_h(this.rows.length * rowHeight(size)).children(this.marks.map(({ kind, at, end }) => div2().absolute().top(part(at)).h(part(end - at)).min_h(MARK).w(RULER / 2).left(kind === "-" ? 0 : RULER / 2).bg(kind === "-" ? DEL : ADD)));
+    return div2().absolute().top(0).right(0).bottom(MARK).w(RULER).max_h(this.rows.length * rowHeight(size)).children(this.marks.map(({ kind, at, end }) => div2().absolute().top(part(at)).h(part(end - at)).min_h(MARK).w(RULER / 2).left(kind === "-" ? 0 : RULER / 2).bg(kind === "-" ? DEL : ADD).child(div2().id(`mark-${kind}${at}`).absolute().top(-MARK).bottom(-MARK).left(kind === "-" ? 0 : -RULER / 2).w(RULER).cursor_pointer().on_click((_e, cx) => {
+      this.goTo(at);
+      cx.notify();
+    }))));
   }
   gutter(size) {
     return Math.ceil(this.gutterChars * charWidth(size)) + 2;
@@ -457,13 +488,13 @@ var FileTab = class extends View {
     }, (at, cx) => {
       this.at = at;
       this.refresh(cx);
-    }) : this.pieces && this.rendered ? this.renderPage(t, size) : this.code ? Editor.new(this.code).font_family(settings2().font_family).text_size(size).flex_1().min_h(0) : div2().flex_1().min_h(0).relative().font_family(settings2().font_family ?? "JetBrains Mono").text_size(size).when(this.marks.length > 0, (e) => e.pr(RULER).child(this.ruler(size))).child(div2().id("changes-diff-x").size_full().overflow_x_scrollbar().child(div2().w_full().min_w(Math.max(300, (this.longest + 1) * charWidth(size) + this.gutter(size) + 44)).h_full().child(v_virtual_list2(
+    }) : this.pieces && this.rendered ? this.renderPage(t, size) : this.code ? Editor.new(this.code).font_family(settings2().font_family).text_size(size).flex_1().min_h(0) : div2().flex_1().min_h(0).relative().font_family(settings2().font_family ?? "JetBrains Mono").text_size(size).when(this.marks.length > 0, (e) => e.pr(RULER)).child(div2().id("changes-diff-x").size_full().overflow_x_scrollbar().child(div2().w_full().min_w(Math.max(300, (this.longest + 1) * charWidth(size) + this.gutter(size) + 44)).h_full().child(v_virtual_list2(
       "changes-diff",
       this.rows.length,
       rowHeight(size),
       (i) => String(i),
       (range2) => this.rows.slice(range2.start, range2.end).map((row) => this.diffRow(row, t, size))
-    ).size_full().track_scroll(this.scroll)))).child(Scrollbar2.vertical("changes-diff").viewport_from_layout().absolute().inset_0()));
+    ).size_full().track_scroll(this.scroll)))).child(Scrollbar2.vertical("changes-diff").viewport_from_layout().absolute().inset_0()).when(this.marks.length > 0, (e) => e.child(this.ruler(size))));
   }
 };
 export {

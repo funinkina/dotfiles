@@ -11,6 +11,7 @@ const git = (...args) => execFileSync("git", ["-C", top, ...args]);
 globalThis.fake = {
   clicks: [], drawn: [],
   window: () => ({ active: true }), props: () => ({ diff: fake.file }), theme: () => ({}), settings: () => ({}), spaces: () => [], panes: () => [], appHome: () => join(top, "app"), shared: () => null, setShared() {}, run() {}, notify({ body }) { throw new Error(body); },
+  checking: () => true, nextCommand: () => null,
   readTextFile: async (path) => readFileSync(path, "utf8"),
   exec: (cmd, args, { cwd } = {}) => cmd === "herdr-app" ? (fake.opened = JSON.parse(args[2]), { code: 0, stdout: '{"tab":"x"}' }) : new Promise((done) => execFile(cmd, args, { cwd }, (e, stdout, stderr) => done({ code: e ? e.code : 0, stdout, stderr }))),
 };
@@ -178,6 +179,15 @@ print(json.dumps(sheet.sheet(out, 0)))`, import.meta.dirname, join(top, "b.xlsx"
   assert.equal(all.length, 302);
   assert.deepEqual([all[0], ...all.slice(100, 103), all.at(-1)], [" l0", "-l100", "+new", " l101", " l299"]);
   assert.deepEqual([fake.tab.rows[101].number, fake.tab.rows.at(-1).number, fake.tab.scroll.at], [101, 300, [92]]);
+  // F7: from change to change, also where the file's end stops the scrolling, and from the top once scrolled there.
+  const { tab: view } = fake, { scroll } = view, high = 24, change = (by) => { scroll.at = []; view.step(by); return scroll.at; };
+  fake.settings = () => ({ font_size: 13 });
+  let y = 92 * high;
+  Object.assign(scroll, { offset: () => ({ y }), content_size: () => ({ height: 302 * high }), viewport_size: () => ({ height: 60 * high }) });
+  assert.deepEqual([change(-1), change(1)], [[], [243]]);
+  y = 242 * high; assert.deepEqual([change(1), change(-1)], [[], [92]]);
+  y = 0; assert.deepEqual(change(1), [92]);
+  y = 150 * high; assert.deepEqual([change(1), change(-1)], [[243], [92]]);
   const huge = await open("huge");
   assert.match(huge[0], /too long/);
   assert.equal(huge.filter((l) => l.startsWith("@@@")).length, 2);

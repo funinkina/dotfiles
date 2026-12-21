@@ -3,7 +3,7 @@
 // (open.js), with props { diff: { root, path, on, range?, changes? } }.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Scrollbar, ScrollHandle, TextView, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
-import { spaces, panes, appHome, exec, readTextFile, theme, settings, window, props } from "herdr";
+import { spaces, panes, appHome, exec, readTextFile, theme, settings, window, props, checking, nextCommand } from "herdr";
 import { openFile } from "../open.js";
 import { decode, isMarkdown, pieces } from "./markdown.js";
 import { drawSheet, isSheet, readSheet } from "./sheet.js";
@@ -60,6 +60,7 @@ function changeMarks(rows) {
 // Plain green and red: a theme's own (often yellowish) turn muddy as a tint.
 const ADD = "#2ea043", DEL = "#f85149";
 const RULER = 12, MARK = 3; // the strip's width, and a mark's least height
+const ABOVE = 8; // rows kept in view above a change that is gone to
 const SLASH = new Set("js jsx mjs cjs ts tsx mts cts go rs java kt swift c h cc cpp hpp cs php dart proto json jsonc css scss less".split(" "));
 const HASH = new Set("py rb sh bash zsh fish yaml yml toml conf tf".split(" "));
 const KEYWORDS = new Set("abstract and as async await break case catch class const continue def default defer del do elif else enum except export extends extern final finally fn for from func function go if impl implements import in instanceof interface is lambda let loop match mod mut namespace new not or override package pass private protected pub public raise readonly return select static struct super switch then throw trait try type typeof unsafe use var void where while with yield".split(" "));
@@ -188,6 +189,14 @@ export default class FileTab extends View {
     this.markdown = isMarkdown(this.file.path);
     this.rendered = !this.file.changes && !this.file.range;
     this.refresh(cx);
+    if (!checking()) cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "next-change") this.step(1);
+        if (command === "previous-change") this.step(-1);
+        cx.notify();
+      }
+    });
     if (this.file.range) return; // commits don't change
     cx.timer.every(3000, cx => { if (window()?.active !== false && this.shown()) this.refresh(cx); });
   }
@@ -271,7 +280,21 @@ export default class FileTab extends View {
 
   place() {
     const first = this.rows.findIndex(({ kind }) => kind === "+" || kind === "-");
-    if (first >= 0) { this.placed = true; this.scroll.scroll_to_item(Math.max(0, first - 8)); }
+    if (first >= 0) { this.placed = true; this.goTo(first); }
+  }
+
+  goTo(row) { this.change = row; this.scroll.scroll_to_item(Math.max(0, row - ABOVE)); }
+
+  // To the next (1) or previous (-1) change, from the last one gone to, or once scrolled away, from what is at the top. Removed and added rows that touch are one.
+  step(by) {
+    if (this.sheet || (this.pieces && this.rendered)) return;
+    let last = -1;
+    const starts = this.marks.filter((m) => { const apart = m.at > last; last = Math.max(last, m.end); return apart; }).map((m) => m.at);
+    const top = this.scroll.offset().y, height = rowHeight(settings().font_size), end = this.scroll.content_size().height - this.scroll.viewport_size().height;
+    const there = Math.max(0, Math.min((this.change - ABOVE) * height, end));
+    const here = Math.abs(top - there) < 2 ? this.change : top > 0 ? top / height + ABOVE : -1;
+    const to = by > 0 ? starts.find((at) => at > here) : starts.findLast((at) => at < here);
+    if (to !== undefined) this.goTo(to);
   }
 
   dir() { return `${this.file.root}/${this.file.path}`.replace(/\/[^/]*$/, ""); }
@@ -317,7 +340,10 @@ export default class FileTab extends View {
     const part = (rows) => `${rows / this.rows.length * 100}%`;
     return div().absolute().top(0).right(0).bottom(MARK).w(RULER).max_h(this.rows.length * rowHeight(size))
       .children(this.marks.map(({ kind, at, end }) => div().absolute().top(part(at)).h(part(end - at)).min_h(MARK).w(RULER / 2)
-        .left(kind === "-" ? 0 : RULER / 2).bg(kind === "-" ? DEL : ADD)));
+        .left(kind === "-" ? 0 : RULER / 2).bg(kind === "-" ? DEL : ADD)
+        // A thin mark is hard to hit: the area to click is the strip's width, and a little taller.
+        .child(div().id(`mark-${kind}${at}`).absolute().top(-MARK).bottom(-MARK).left(kind === "-" ? 0 : -RULER / 2).w(RULER)
+          .cursor_pointer().on_click((_e, cx) => { this.goTo(at); cx.notify(); }))));
   }
 
   gutter(size) { return Math.ceil(this.gutterChars * charWidth(size)) + 2; }
@@ -350,10 +376,11 @@ export default class FileTab extends View {
       .child(this.sheet ? drawSheet(this.sheet, size, this.scroll, this.cell, (cell, cx) => { this.cell = cell; cx.notify(); }, (at, cx) => { this.at = at; this.refresh(cx); })
         : this.pieces && this.rendered ? this.renderPage(t, size) : this.code ? Editor.new(this.code).font_family(settings().font_family).text_size(size).flex_1().min_h(0)
         : div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-        .when(this.marks.length > 0, (e) => e.pr(RULER).child(this.ruler(size)))
+        .when(this.marks.length > 0, (e) => e.pr(RULER))
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(Math.max(300, (this.longest + 1) * charWidth(size) + this.gutter(size) + 44)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
             (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full().track_scroll(this.scroll))))
-        .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0()));
+        .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
+        .when(this.marks.length > 0, (e) => e.child(this.ruler(size)))); // over the scroll bar, or it takes the clicks
   }
 }
