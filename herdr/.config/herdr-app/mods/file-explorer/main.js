@@ -1,10 +1,112 @@
+// src/rows.js
+import { View, div } from "gpui-kit";
+var LISTS = /* @__PURE__ */ new Map();
+var Row = class extends View {
+  init({ list, key: key2 }) {
+    this.row = LISTS.get(list)?.get(key2);
+  }
+  render() {
+    return this.row?.build() ?? div();
+  }
+};
+var Rows = class {
+  constructor(cx) {
+    this.gen = 0;
+    this.parts = /* @__PURE__ */ new Map();
+    const list = `${Date.now()}-${LISTS.size}`;
+    LISTS.set(list, this.parts);
+    this.wake = () => {
+      this.woken = true;
+      this.resume?.();
+    };
+    cx.spawn(async (cx2) => {
+      for (let failed2 = 0; failed2 < 3; ) {
+        while (!this.woken) await new Promise((resume) => {
+          this.resume = resume;
+        });
+        this.woken = false;
+        try {
+          const made = [];
+          for (const view of this.lost?.splice(0) ?? []) try {
+            view.release();
+          } catch {
+          }
+          for (const [key2, part] of this.parts) {
+            if (!part.used) {
+              part.view?.release();
+              this.parts.delete(key2);
+            } else if (!part.view) made.push([part, cx2.new(Row, { list, key: key2 }), part.next, key2]);
+            else if (part.sig !== part.next) {
+              cx2.notify(part.view);
+              part.sig = part.next;
+            }
+          }
+          if (made.length) await cx2.sleep(0);
+          for (const [part, view, sig, key2] of made) if (this.parts.get(key2) === part) Object.assign(part, { view, sig });
+          else view.release();
+          if (made.length) cx2.timer.after(500, (cx3) => {
+            for (const [part, view, , key2] of made) if (this.parts.get(key2) === part && part.view === view) cx3.notify(view);
+          });
+        } catch {
+          failed2++;
+          for (const part of this.parts.values()) try {
+            part.view?.release();
+          } catch {
+          }
+          this.parts.clear();
+          this.gen++;
+          cx2.notify();
+        }
+      }
+      this.wake = null;
+    });
+  }
+  // Around one drawing of the list.
+  // `all`: what every row shows. A change in it draws them all again.
+  begin(all) {
+    if (this.drawing) {
+      this.lost = [...this.lost ?? [], ...[...this.parts.values()].map((p) => p.view).filter(Boolean)];
+      this.parts.clear();
+      this.gen++;
+    }
+    this.drawing = true;
+    const same = all === this.all;
+    this.all = all;
+    if (!same) this.gen++;
+    for (const part of this.parts.values()) {
+      part.used = false;
+      if (!same) part.sig = void 0;
+    }
+    this.due = false;
+  }
+  end() {
+    this.drawing = false;
+    if (this.lost?.length) this.due = true;
+    if (this.due) return this.wake?.();
+    for (const part of this.parts.values()) if (!part.used) return this.wake?.();
+  }
+  // A row's view, once it shows what `sig` (a string) says; until then (one frame) the row is drawn in place.
+  row(key2, sig, build) {
+    if (!this.wake) return build();
+    let part = this.parts.get(key2);
+    if (part?.used) return build();
+    if (!part) this.parts.set(key2, part = {});
+    part.used = true;
+    part.next = sig;
+    part.build = build;
+    if (part.view && part.sig === sig) return part.view;
+    this.due = true;
+    return build();
+  }
+};
+
 // src/main.js
-import { View, div as div4, svg as svg2, image } from "gpui-kit";
+import { View as View2, div as div5, svg as svg2, image } from "gpui-kit";
 import { v_flex as v_flex4, h_flex as h_flex4, ScrollHandle as ScrollHandle2 } from "gpui-base";
 import { spaces as spaces2, panes as panes2, focused as focused2, exec as exec5, watchFolder, pickFiles, theme as theme4, settings as settings3, window as window6, props as props4, layout, openOverlay as openOverlay3, notify as notify4, nextCommand, keys, checking, run as run4, shared as shared3, setShared as setShared3 } from "herdr";
 
 // src/menu.js
-import { div as div2, svg } from "gpui-kit";
+import { div as div3, svg } from "gpui-kit";
 import { v_flex as v_flex2, h_flex as h_flex2, ScrollHandle } from "gpui-base";
 import { appHome as appHome2, props as props2, closeOverlay as closeOverlay2, openOverlay as openOverlay2, readTextFile as readTextFile2, theme as theme2, run as run2 } from "herdr";
 
@@ -40,12 +142,12 @@ function config(text) {
   if (text === null) return defaults;
   const { apps } = JSON.parse(text);
   if (!Array.isArray(apps)) throw new Error('Expected an "apps" array');
-  const ids = /* @__PURE__ */ new Set([DEFAULT, REVEAL]);
+  const ids2 = /* @__PURE__ */ new Set([DEFAULT, REVEAL]);
   return apps.map((entry, i) => {
     const preset = typeof entry === "string" && Object.hasOwn(presets, entry) ? presets[entry] : null;
     const { id, label, targets, launch, extensions } = preset ?? entry ?? {};
-    if (typeof id !== "string" || !/^[\w-]+$/.test(id) || ids.has(id)) throw new Error(`Entry ${i + 1} needs a unique app ID or a preset name`);
-    ids.add(id);
+    if (typeof id !== "string" || !/^[\w-]+$/.test(id) || ids2.has(id)) throw new Error(`Entry ${i + 1} needs a unique app ID or a preset name`);
+    ids2.add(id);
     if (preset) return preset;
     if (typeof label !== "string" || !label.trim() || !words(targets) || !targets.length || targets.some((t) => t !== "file" && t !== "folder")) {
       throw new Error(`${id} needs a label and at least one target, file or folder`);
@@ -486,7 +588,7 @@ ${done.stderr}`) } : { error: done.stderr.trim() || "It could not be moved to th
 }
 
 // src/confirm.js
-import { div } from "gpui-kit";
+import { div as div2 } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, openOverlay, theme, window as window4 } from "herdr";
 
@@ -636,7 +738,7 @@ var Confirm = class {
       } else if (e.key === "escape") closeOverlay(p.overlay);
       else return;
       cx.stop_propagation();
-    }).size_full().min_h(0).p(18).gap(12).rounded(8).bg(t.popover).text_size(13).child(h_flex().items_center().gap(8).child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child(c.title ?? "Are you sure?")).child(div().flex_none().text_size(11).text_color(t.dim).child(formatShortcut("escape", window4()?.platform === "macos")))).child(div().flex_1().min_h(0).text_color(t.muted).child(c.detail ?? "")).child(
+    }).size_full().min_h(0).p(18).gap(12).rounded(8).bg(t.popover).text_size(13).child(h_flex().items_center().gap(8).child(div2().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child(c.title ?? "Are you sure?")).child(div2().flex_none().text_size(11).text_color(t.dim).child(formatShortcut("escape", window4()?.platform === "macos")))).child(div2().flex_1().min_h(0).text_color(t.muted).child(c.detail ?? "")).child(
       h_flex().justify_end().gap(8).text_size(12).child(button("no", "Cancel", t.raised, t.foreground, () => closeOverlay(p.overlay))).child(c.danger ? button("yes", c.button ?? "Delete", t.ansi1, t.background, () => this.yes()) : button("yes", c.button ?? "Confirm", t.solid, t.solid_foreground, () => this.yes()))
     );
   }
@@ -776,7 +878,7 @@ var Menu = class {
       closeOverlay2(p.overlay);
       r.act(cx);
     };
-    const draw = (r, i) => v_flex2().flex_none().when(Boolean(r.rule), (el) => el.child(div2().mx(7).my(4).h(1).bg(t.border))).child(r.section ? div2().px(8).pt(3).pb(4).text_size(11).text_color(t.dim).truncate().child(r.section) : h_flex2().id(`mi-${i}`).h(ROW).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).when(choices2[this.at] === r, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => choose(r, cx)).child(svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted)).child(div2().flex_1().min_w(0).truncate().child(r.label)));
+    const draw = (r, i) => v_flex2().flex_none().when(Boolean(r.rule), (el) => el.child(div3().mx(7).my(4).h(1).bg(t.border))).child(r.section ? div3().px(8).pt(3).pb(4).text_size(11).text_color(t.dim).truncate().child(r.section) : h_flex2().id(`mi-${i}`).h(ROW).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).when(choices2[this.at] === r, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => choose(r, cx)).child(svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted)).child(div3().flex_1().min_w(0).truncate().child(r.label)));
     const long = list.reduce((h, r) => h + (r.rule ? 9 : 0) + (r.section ? 24 : ROW), 10) > 620;
     const items = list.map(draw);
     return v_flex2().id("menu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8).on_key_down((e, cx) => {
@@ -793,7 +895,7 @@ var Menu = class {
 };
 
 // src/naming.js
-import { div as div3 } from "gpui-kit";
+import { div as div4 } from "gpui-kit";
 import { v_flex as v_flex3, h_flex as h_flex3, InputState, Input } from "gpui-base";
 import { props as props3, closeOverlay as closeOverlay3, theme as theme3, window as window5 } from "herdr";
 var Naming = class {
@@ -843,7 +945,7 @@ var Naming = class {
         closeOverlay3(p.overlay);
         cx.stop_propagation();
       }
-    }).w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground).child(h_flex3().items_center().gap(8).child(div3().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(title)).child(div3().flex_none().text_size(11).text_color(t.dim).child(formatShortcut("escape", window5()?.platform === "macos")))).child(div3().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name")).child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(error ? t.blocked : this.inputFocused ? t.accent : t.input).bg(t.background).text_size(12.8).text_color(t.foreground)).child(div3().h(18).pt(5).text_size(11).text_color(t.blocked).child(error ?? "")).child(h_flex3().pt(14).gap(8).justify_end().child(button("nm-cancel", "Cancel", false, () => closeOverlay3(p.overlay))).child(button("nm-save", this.make ? "Create" : "Rename", true, () => this.submit())));
+    }).w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground).child(h_flex3().items_center().gap(8).child(div4().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(title)).child(div4().flex_none().text_size(11).text_color(t.dim).child(formatShortcut("escape", window5()?.platform === "macos")))).child(div4().pt(16).pb(7).text_size(11.5).text_color(t.dim).child("Name")).child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(error ? t.blocked : this.inputFocused ? t.accent : t.input).bg(t.background).text_size(12.8).text_color(t.foreground)).child(div4().h(18).pt(5).text_size(11).text_color(t.blocked).child(error ?? "")).child(h_flex3().pt(14).gap(8).justify_end().child(button("nm-cancel", "Cancel", false, () => closeOverlay3(p.overlay))).child(button("nm-save", this.make ? "Create" : "Rename", true, () => this.submit())));
   }
 };
 
@@ -1098,7 +1200,33 @@ function gitMarks(status, root, checkout = root, lines = /* @__PURE__ */ new Map
   return { root, checkout, marks, changed, ignored, rootMark };
 }
 var EMPTY_GIT = gitMarks(null);
-var Files = class extends View {
+var IDS = /* @__PURE__ */ new WeakMap();
+var ids = 0;
+var BY_DIR = /* @__PURE__ */ new WeakMap();
+function byDir(git) {
+  let map = BY_DIR.get(git);
+  if (map) return map;
+  BY_DIR.set(git, map = /* @__PURE__ */ new Map());
+  const note = (path, what) => {
+    const dir = parent(path);
+    map.set(dir, `${map.get(dir) ?? ""}
+${path}${what}`);
+  };
+  for (const path in git.marks) {
+    const m = git.marks[path];
+    note(path, `:${m.mark}:${m.add}:${m.del}:${m.path}:${m.group}`);
+  }
+  for (const path in git.changed) note(path, `/${git.changed[path]}`);
+  for (const path of git.ignored) note(path, "!");
+  return map;
+}
+var idOf = (o) => {
+  if (!o) return 0;
+  let id = IDS.get(o);
+  if (!id) IDS.set(o, id = ++ids);
+  return id;
+};
+var Files = class extends View2 {
   init(_props, cx) {
     const p = props4();
     const Other = p?.menu ? Menu : p?.naming ? Naming : p?.confirm ? Confirm : null;
@@ -1111,6 +1239,9 @@ var Files = class extends View {
     this.scroll = ScrollHandle2.new();
     this.tree = [];
     this.cursor = null;
+    this.kept = /* @__PURE__ */ new Map();
+    this.pass = 0;
+    this.edits = 0;
     this.saved = /* @__PURE__ */ new Map();
     this.entries = /* @__PURE__ */ new Map();
     this.folders = /* @__PURE__ */ new Set();
@@ -1128,6 +1259,7 @@ var Files = class extends View {
     this.anchor = null;
     this.refresh(cx);
     if (checking()) return;
+    this.list = new Rows(cx);
     cx.timer.every(500, (cx2) => {
       const requested = !p?.overlay && shared3("file-explorer.folder")?.request;
       if (requested && key() !== this.context?.key) this.refresh(cx2);
@@ -1540,6 +1672,7 @@ var Files = class extends View {
     this.entries = new Map([...this.entries].map(([path, list2]) => [swap(path), list2]));
     const list = this.entries.get(parent(to));
     if (entry && list) {
+      this.edits++;
       list.push({ ...entry, name: base(to) });
       list.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     }
@@ -1549,6 +1682,7 @@ var Files = class extends View {
     const into = parent(path), list = this.entries.get(into);
     if (into) this.folders.add(into);
     if (list && !list.some((e) => e.name === base(path))) {
+      this.edits++;
       list.push({ name: base(path), dir });
       list.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     }
@@ -1565,6 +1699,7 @@ var Files = class extends View {
   // Takes an entry out of its folder's list, and returns it.
   take(path) {
     const list = this.entries.get(parent(path)), at2 = list?.findIndex((e) => e.name === base(path)) ?? -1;
+    this.edits++;
     return at2 < 0 ? null : list.splice(at2, 1)[0];
   }
   // What a press on the row `path` drags: the rows selected when it is one of several, a folder's
@@ -1797,14 +1932,60 @@ var Files = class extends View {
     cx.stop_propagation();
     cx.notify();
   }
+  // The rows, each folder's gone through only if something in it changed since it last was.
+  listRows(t, highlight, dragAll) {
+    let keep = null;
+    if (this.list?.wake && this.root) {
+      keep = /* @__PURE__ */ new Map();
+      const note = (path, what) => {
+        const dir = parent(path);
+        keep.set(dir, `${keep.get(dir) ?? ""}
+${what}${path}`);
+      };
+      const several = dragAll ? dragAll.join("\n") : "";
+      for (const path of this.folders) note(path, "o");
+      for (const path of this.selection) note(path, `s${several}`);
+      if (highlight) note(highlight, "h");
+      if (this.drag?.moving && !this.drag.out) for (const item of this.drag.items ?? [this.drag]) note(item.path, "d");
+      const key2 = `${this.list.gen}
+${this.edits}
+${[...this.nestedGit.values()].map(idOf)}`;
+      if (key2 !== this.keptKey) {
+        this.kept.clear();
+        this.keptKey = key2;
+      }
+    }
+    const list = this.rows("", 0, [], t, { dark: settings3().dark !== false, ignored: this.inIgnored, git: this.git, highlight, dragAll, keep });
+    for (const [prefix, seg] of this.kept) if (seg.pass !== this.pass) this.kept.delete(prefix);
+    this.pass++;
+    return list;
+  }
   // `s`: what every row needs. { dark, ignored: it is inside an
   // ignored folder, git: marks from the enclosing repo, shown: the row to highlight (shown()) }
   rows(prefix, depth, out, t, s) {
     if (out.length >= TOTAL || depth > 40) return out;
     const d = this.drag, aim = this.over?.dir ?? null, sel = this.selection ?? NONE;
     const dragged = d?.moving && !d.out ? new Set((d.items ?? [d]).map((i) => i.path)) : NONE;
-    for (const entry of this.entries.get(prefix) ?? []) {
-      if (out.length >= TOTAL) break;
+    const entries = this.entries.get(prefix) ?? [];
+    const stamp = s.keep ? `${idOf(entries)} ${depth} ${s.ignored} ${byDir(s.git).get(prefix ? under(this.root, prefix) : this.root.replace(/\/+$/, "")) ?? ""} ${out.length + PER_FOLDER < TOTAL ? "" : out.length} ${s.keep.get(prefix) ?? ""} ${!aim ? "" : within(prefix, aim) ? `in ${aim}` : parent(aim) === prefix ? `at ${aim}` : ""}` : null;
+    const kept = stamp && this.kept.get(prefix);
+    if (kept?.stamp === stamp) {
+      kept.pass = this.pass;
+      for (let i = 0; i < kept.parts.length; i++) {
+        this.tree.push(kept.paths[i]);
+        kept.parts[i].used = true;
+        out.push(kept.parts[i].view);
+        if (kept.kids[i]) this.rows(kept.paths[i], depth + 1, out, t, { ...s, ...kept.kids[i] });
+      }
+      return out;
+    }
+    const seg = { stamp, pass: this.pass, paths: [], parts: [], kids: [] };
+    let whole = Boolean(stamp);
+    for (const entry of entries) {
+      if (out.length >= TOTAL) {
+        whole = false;
+        break;
+      }
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open2 = this.folders.has(path);
       const absolute2 = under(this.root, path);
       const git = s.git, nested = entry.repo ? this.nestedGit.get(path) : null;
@@ -1812,40 +1993,60 @@ var Files = class extends View {
       let mark = (entry.dir ? git.changed[absolute2] : null) ?? change?.mark;
       if (nested?.rootMark) mark = mix(mark, nested.rootMark);
       const ignored = s.ignored || git.ignored.has(absolute2);
-      const icon = entry.dir ? folderIcon(entry.name, s.dark) : fileIcon(entry.name, s.dark);
       const into = entry.dir ? path : prefix;
       const target = aim !== null && aim !== "" && within(path, aim);
       const picked = sel.has(path);
       this.tree.push(path);
-      out.push(h_flex4().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(target, (el) => el.bg(path === aim ? t.selected : t.hover)).when(!target && picked, (el) => el.bg(t.selection)).when(!target && !picked && path === s.highlight, (el) => el.bg(t.selected)).when(!target && !picked && path !== s.highlight, (el) => el.hover((st) => st.bg(t.hover))).when(dragged.has(path), (el) => el.opacity(0.5)).drag_paths(picked && s.dragAll ? s.dragAll : [absolute2], { on: this.on ?? null }).on_mouse_down("left", (e, cx) => this.press(e, path, entry, cx)).on_mouse_move((e, cx) => {
-        if (this.drag) {
-          this.stir(e, cx);
+      const flags = depth << 12 | (open2 && 1) | (entry.dir && 2) | (entry.gone && 4) | (entry.repo && 8) | (ignored && 16) | (target && (path === aim ? 96 : 32)) | (picked && 128) | (path === s.highlight && 256) | (dragged.has(path) && 512);
+      const sig = mark || change || picked && s.dragAll ? `${flags}
+${mark}
+${change?.add}
+${change?.del}
+${change?.path}
+${change?.group}
+${picked && s.dragAll}` : flags;
+      const build = () => {
+        const icon = entry.dir ? folderIcon(entry.name, s.dark) : fileIcon(entry.name, s.dark);
+        return h_flex4().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(target, (el) => el.bg(path === aim ? t.selected : t.hover)).when(!target && picked, (el) => el.bg(t.selection)).when(!target && !picked && path === s.highlight, (el) => el.bg(t.selected)).when(!target && !picked && path !== s.highlight, (el) => el.hover((st) => st.bg(t.hover))).when(dragged.has(path), (el) => el.opacity(0.5)).drag_paths(picked && s.dragAll ? s.dragAll : [absolute2], { on: this.on ?? null }).on_mouse_down("left", (e, cx) => this.press(e, path, entry, cx)).on_mouse_move((e, cx) => {
+          if (this.drag) {
+            this.stir(e, cx);
+            this.aim(into, cx);
+          }
+        }).on_mouse_up("left", (e, cx) => {
           this.aim(into, cx);
-        }
-      }).on_mouse_up("left", (e, cx) => {
-        this.aim(into, cx);
-        this.release(cx, path, e.click_count);
-      }).on_mouse_down("right", (_e, cx) => {
-        if (sel.size > 1 && sel.has(path)) {
-          const paths = ordered(this.tree, sel);
-          const selection = outermost(paths).map((p) => ({ path: p, dir: Boolean(this.entry(p)?.dir) }));
-          return this.menu({ paths, selection });
-        }
-        if (this.selection?.size) this.selection = /* @__PURE__ */ new Set();
-        this.cursor = this.anchor = path;
-        cx?.notify();
-        const diff = !entry.dir && change ? { root: git.checkout, path: change.path, group: change.group } : null;
-        const tracked = !entry.dir && git.root && !ignored && change?.mark !== "A" && absolute2.startsWith(`${git.root}/`);
-        const history = tracked ? { root: git.checkout, path: absolute2.slice(git.root.length + 1) } : null;
-        this.menu({ path, dir: entry.dir, diff, history });
-      }).on_drop((e, cx) => this.dropped(e.paths, into, cx)).child(entry.dir ? svg2(`mods/file-explorer/chevron-${open2 ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div4().w(12).flex_none()).child(image(icon).size(16).flex_none().when(ignored, (el) => el.opacity(0.45))).child(div4().flex_1().min_w(0).truncate().text_color(ignored || entry.gone ? t.dim : t.foreground).child(entry.name)).when(Boolean(entry.repo) && ignored, (el) => el.child(div4().id(`repo-${path}`).size(14).flex_none().tooltip("Nested Git repository · ignored by the enclosing repository").child(image(`mods/file-explorer/icons/gitignore_${s.dark ? "dark" : "light"}.svg`).size(14)))).when(!entry.dir && change?.add > 0, (el) => el.child(div4().flex_none().text_size(11).text_color(t.ansi2).child(`+${change.add}`))).when(!entry.dir && change?.del > 0, (el) => el.child(div4().flex_none().text_size(11).text_color(t.ansi1).child(`−${change.del}`))).when(Boolean(mark), (el) => el.child(entry.dir ? div4().size(7).mx(1).flex_none().rounded(4).bg(markColor(t, mark)) : div4().text_size(11).text_color(markColor(t, mark)).child(mark))));
-      if (entry.dir && open2) this.rows(path, depth + 1, out, t, { ...s, ignored: !entry.repo && ignored, git: entry.repo ? nested ?? EMPTY_GIT : git });
+          this.release(cx, path, e.click_count);
+        }).on_mouse_down("right", (_e, cx) => {
+          const sel2 = this.selection ?? NONE;
+          if (sel2.size > 1 && sel2.has(path)) {
+            const paths = ordered(this.tree, sel2);
+            const selection = outermost(paths).map((p) => ({ path: p, dir: Boolean(this.entry(p)?.dir) }));
+            return this.menu({ paths, selection });
+          }
+          if (this.selection?.size) this.selection = /* @__PURE__ */ new Set();
+          this.cursor = this.anchor = path;
+          cx?.notify();
+          const diff = !entry.dir && change ? { root: git.checkout, path: change.path, group: change.group } : null;
+          const tracked = !entry.dir && git.root && !ignored && change?.mark !== "A" && absolute2.startsWith(`${git.root}/`);
+          const history = tracked ? { root: git.checkout, path: absolute2.slice(git.root.length + 1) } : null;
+          this.menu({ path, dir: entry.dir, diff, history });
+        }).on_drop((e, cx) => this.dropped(e.paths, into, cx)).child(entry.dir ? svg2(`mods/file-explorer/chevron-${open2 ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div5().w(12).flex_none()).child(image(icon).size(16).flex_none().when(ignored, (el) => el.opacity(0.45))).child(div5().flex_1().min_w(0).truncate().text_color(ignored || entry.gone ? t.dim : t.foreground).child(entry.name)).when(Boolean(entry.repo) && ignored, (el) => el.child(div5().id(`repo-${path}`).size(14).flex_none().tooltip("Nested Git repository · ignored by the enclosing repository").child(image(`mods/file-explorer/icons/gitignore_${s.dark ? "dark" : "light"}.svg`).size(14)))).when(!entry.dir && change?.add > 0, (el) => el.child(div5().flex_none().text_size(11).text_color(t.ansi2).child(`+${change.add}`))).when(!entry.dir && change?.del > 0, (el) => el.child(div5().flex_none().text_size(11).text_color(t.ansi1).child(`−${change.del}`))).when(Boolean(mark), (el) => el.child(entry.dir ? div5().size(7).mx(1).flex_none().rounded(4).bg(markColor(t, mark)) : div5().text_size(11).text_color(markColor(t, mark)).child(mark)));
+      };
+      const made = this.list ? this.list.row(path, sig, build) : build(), part = this.list?.parts.get(path);
+      out.push(made);
+      if (!part || made !== part.view) whole = false;
+      const kid = entry.dir && open2 ? { ignored: !entry.repo && ignored, git: entry.repo ? nested ?? EMPTY_GIT : git } : null;
+      seg.paths.push(path);
+      seg.parts.push(part);
+      seg.kids.push(kid);
+      if (kid) this.rows(path, depth + 1, out, t, { ...s, ...kid });
     }
+    if (whole) this.kept.set(prefix, seg);
+    else this.kept.delete(prefix);
     return out;
   }
   // The room under the list: a drop there goes to the top folder. Right-click: the project.
   tail() {
-    return div4().id("files-tail").flex_1().min_h(24).on_mouse_down("left", () => {
+    return div5().id("files-tail").flex_1().min_h(24).on_mouse_down("left", () => {
       this.pendingPreview = null;
       this.drag = null;
       this.over = null;
@@ -1928,7 +2129,15 @@ var Files = class extends View {
     this.tree = [];
     const highlight = this.handle.is_focused() ? this.cursor ?? shown ?? this.entries.get("")?.[0]?.name : shown;
     const dragAll = this.root && this.selection.size > 1 ? outermost([...this.selection]).map((p2) => under(this.root, p2)) : null;
-    const list = this.rows("", 0, [], t, { dark: settings3().dark !== false, ignored: this.inIgnored, git: this.git, highlight, dragAll });
+    this.list?.begin(`${settings3().dark}
+${this.on}
+${this.git.root}
+${this.git.checkout}
+${this.root}
+${[...this.nestedGit].map(([path, git]) => `${path}:${git?.root}:${git?.checkout}`)}
+${Object.values(t).join()}`);
+    const list = this.listRows(t, highlight, dragAll);
+    this.list?.end();
     this.selection = prune(this.selection, this.tree);
     if (this.scrollTo) {
       const index = this.tree.indexOf(this.scrollTo);
@@ -1948,7 +2157,7 @@ var Files = class extends View {
     return v_flex4().id("files").track_focus(this.handle).on_key_down((e, cx2) => this.treeKey(e, cx2)).size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13).when(!bare, (el) => el.rounded(10).bg(t.background).border_1().border_color(t.border)).when(Boolean(this.drag), (el) => el.on_window_mouse_move((e, cx2) => this.follow(e, cx2)).on_window_mouse_up("left", (_e, cx2) => this.ended(cx2))).on_mouse_down("left", (e, cx2) => this.panelPress(e, cx2)).on_mouse_down_out((_e, cx2) => {
       this.pendingPreview = null;
       this.still(cx2);
-    }).child(h_flex4().id("files-head").h(bare ? BARE_HEAD : 42).flex_none().px(14).gap(8).items_center().when(bare, (el) => el.text_size(12.5)).when(!bare, (el) => el.border_b(1).border_color(t.border)).on_mouse_down("right", () => this.menu()).child((bare ? div4().font_medium() : div4().font_semibold()).child("Files")).child(div4().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.root?.split(/[\\/]/).pop() ?? "")).when(Boolean(active), (el) => el.child(h_flex4().id("files-reveal").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Reveal active file in Files").on_click((_e, cx2) => this.reveal(cx2)).child(svg2("mods/file-explorer/reveal.svg").size(15).text_color(t.muted))))).child(v_flex4().id("files-tree").track_scroll(this.scroll).flex_1().min_h(0).overflow_y_scrollbar().p(5).border_1().border_color(this.over?.dir === "" ? t.accent : CLEAR).rounded_b(10).on_mouse_up("left", (_e, cx2) => this.still(cx2)).on_drop((e, cx2) => this.dropped(e.paths, "", cx2)).children(list).when(Boolean(this.error) || !this.entries.get("")?.length, (el) => el.child(div4().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder")))).when(this.limited, (el) => el.child(div4().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total"))).child(this.tail()));
+    }).child(h_flex4().id("files-head").h(bare ? BARE_HEAD : 42).flex_none().px(14).gap(8).items_center().when(bare, (el) => el.text_size(12.5)).when(!bare, (el) => el.border_b(1).border_color(t.border)).on_mouse_down("right", () => this.menu()).child((bare ? div5().font_medium() : div5().font_semibold()).child("Files")).child(div5().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.root?.split(/[\\/]/).pop() ?? "")).when(Boolean(active), (el) => el.child(h_flex4().id("files-reveal").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Reveal active file in Files").on_click((_e, cx2) => this.reveal(cx2)).child(svg2("mods/file-explorer/reveal.svg").size(15).text_color(t.muted))))).child(v_flex4().id("files-tree").track_scroll(this.scroll).flex_1().min_h(0).overflow_y_scrollbar().p(5).border_1().border_color(this.over?.dir === "" ? t.accent : CLEAR).rounded_b(10).on_mouse_up("left", (_e, cx2) => this.still(cx2)).on_drop((e, cx2) => this.dropped(e.paths, "", cx2)).children(list).when(Boolean(this.error) || !this.entries.get("")?.length, (el) => el.child(div5().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder")))).when(this.limited, (el) => el.child(div5().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total"))).child(this.tail()));
   }
 };
 export {

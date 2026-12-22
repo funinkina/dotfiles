@@ -69,11 +69,14 @@ try {
   assert.deepEqual({ type, model, step }, { type: "Explore", model: "claude-haiku-5-5", step: 'Bash Wait "a bit"' });
   assert.equal(found.done.model, "haiku"); // no reply names it: as it was asked for
   assert.ok(Math.abs(started - (now - 60e3)) < 1001);
+  // The sidebar's: the same, by session id, without the `hc run` ones.
+  assert.deepEqual(scan("subs", "live").map((a) => [a.title, a.state]).sort(), Object.values(found).map((a) => [a.title, a.state]).sort());
+  assert.deepEqual(scan("subs", "nobody"), []);
 
-  // The context the status line saved for a session, by the terminal that shows it.
-  mkdirSync(join(root, ".cache/claude-context"), { recursive: true }); writeFileSync(join(root, ".cache/claude-context/other"), "5 1 2 false -\n");
-  const saved = (terminal) => execFileSync("sh", [join(import.meta.dirname, "scan.sh"), "context", terminal], { encoding: "utf8", env: { ...process.env, HOME: root, CLAUDE_CONFIG_DIR: root, PATH: `${root}/bin:${process.env.PATH}` } });
-  assert.deepEqual(["t2", "t1", "t3"].map(saved), ["5 1 2 false -\n", "", ""]);
+  // The session a terminal shows, and how many of its subagents and shells run.
+  const ask = (...args) => execFileSync("sh", [join(import.meta.dirname, "scan.sh"), ...args], { encoding: "utf8", env: { ...process.env, HOME: root, CLAUDE_CONFIG_DIR: root, XDG_CACHE_HOME: join(root, "cache"), PATH: `${root}/bin:${process.env.PATH}` } });
+  assert.deepEqual(["t2", "t1", "t3"].map((terminal) => ask("id", terminal)), ["other\n", "live\n", "\n"]);
+  assert.deepEqual(["t1", "t3"].map((terminal) => ask("counts", terminal)), ["2 0\n", "0 0\n"]);
 
   // The notification's line: what is asked, else what was said last.
   const status = (state, msg) => writeFileSync(join(root, "bin", "hc"), readFileSync(join(root, "bin", "hc"), "utf8").replace(/"get t5"\) echo '\{(?:"status":\{[^}]*\},)?/, () => `"get t5") echo '{"status":${JSON.stringify({ state, msg })},`));
@@ -90,13 +93,13 @@ try {
   assert.equal(last("blocked", undefined, start, say("assistant", 1, tool("q1", "Bash", { command: "rm x\ny", description: "Remove x" }))), "Allow Bash: Remove x");
   assert.equal(last("blocked", "Needs a login", start, text("Old")), "Needs a login");
   assert.equal(last("done", undefined, text("é".repeat(300))).length, 200);
-  // The sidebar's has the context above it, and falls back to what the session was told.
-  const about = (...lines) => { last(...lines); return execFileSync("sh", [join(import.meta.dirname, "scan.sh"), "about", "t5"], { encoding: "utf8", env: { ...process.env, HOME: root, CLAUDE_CONFIG_DIR: root, PATH: `${root}/bin:${process.env.PATH}` } }); };
+  // The sidebar's is asked by session, with the terminal's report, and falls back to what the session was told.
+  const about = (state, msg, ...lines) => { last(state, msg, ...lines); return ask("about", "reopened", JSON.stringify({ state, msg })); };
   const prompt = JSON.stringify({ type: "last-prompt", lastPrompt: "Do this\nand that" });
-  assert.equal(about("working", undefined, prompt, start), "\nDo this\n");
-  writeFileSync(join(root, ".cache/claude-context/reopened"), "7 1 2 false -\n");
-  assert.equal(about("working", "Reading", prompt, start), "7 1 2 false -\nReading\n");
-  assert.equal(about("working", undefined, start), "7 1 2 false -\n\n");
+  assert.equal(about("working", undefined, prompt, start), "Do this\n");
+  assert.equal(about("working", "Reading", prompt, start), "Reading\n");
+  assert.equal(about("working", undefined, start), "\n");
+  assert.equal(about("blocked", undefined, start, say("assistant", 1, tool("q1", "AskUserQuestion", { questions: [{ question: "Which?" }] }))), "Which?\n");
 
   // History: this session only, nothing still "running".
   const past = Object.fromEntries(scan("past", "t1").map((a) => [a.title, a]));
@@ -154,7 +157,7 @@ try {
   // Output is cut at the panel's width; tabs go to every eighth column, and an emoji stays whole.
   registerHooks({
     resolve: (name, ctx, next) => (["gpui-kit", "gpui-base", "herdr"].includes(name) ? { url: `stub:${name}`, shortCircuit: true } : next(name, ctx)),
-    load: (url, ctx, next) => (url.startsWith("stub:") ? { format: "module", shortCircuit: true, source: "export class View {} export const appHome = () => ''; export const div = 0, svg = 0, v_flex = 0, h_flex = 0, ScrollHandle = 0, Scrollbar = 0, TextView = 0, VirtualListScrollHandle = 0, v_virtual_list = 0, focused = 0, exec = 0, theme = 0, window = 0, props = 0, run = 0, settings = 0, layout = 0;" } : next(url, { ...ctx, format: "module" })),
+    load: (url, ctx, next) => (url.startsWith("stub:") ? { format: "module", shortCircuit: true, source: "export class View {} export const appHome = () => ''; export const div = 0, svg = 0, v_flex = 0, h_flex = 0, ScrollHandle = 0, Scrollbar = 0, TextView = 0, VirtualListScrollHandle = 0, v_virtual_list = 0, focused = 0, exec = 0, theme = 0, window = 0, props = 0, run = 0, settings = 0, layout = 0, shared = 0;" } : next(url, { ...ctx, format: "module" })),
   });
   const { wrap, modelName } = await import("./main.js");
   assert.deepEqual(["claude-haiku-4-5-20251001", "claude-fable-5-2", "haiku", ""].map(modelName), ["Haiku 4.5", "Fable 5.2", "Haiku", ""]);

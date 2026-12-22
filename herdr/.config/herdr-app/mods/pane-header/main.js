@@ -1,8 +1,8 @@
-// Herdr's pane header, plus a Claude session's context and prompt cache, which
-// ~/.claude/statusline.sh saves to ~/.cache/claude-context/<session>.
+// Herdr's pane header, plus a Claude session's context and prompt cache, which ~/.claude/statusline.sh
+// saves to ~/.cache/claude-context/<session> and the sidebar (space-agents) reads for every session.
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, spaces, props, run, theme, home, exec, appHome, window } from "herdr";
+import { panes, spaces, props, run, theme, home, shared, window } from "herdr";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -52,22 +52,8 @@ export function context(text, now) {
 
 export default class Pane extends View {
   init(_props, cx) {
-    this.pane = props()?.pane;
-    this.read(cx);
-    cx.timer.every(3000, (cx) => { if (window()?.visible !== false) this.read(cx); });
-  }
-
-  // Only here: a terminal on another machine ("machine/t2") has its file there.
-  read(cx) {
-    const p = panes().find((p) => p.pane === this.pane);
-    const here = p?.app === "claude-code" && !p.terminal.includes("/");
-    cx.spawn(async (cx) => {
-      const text = here ? (await exec("sh", [`${appHome()}/mods/subagents/scan.sh`, "context", p.terminal]).catch(() => null))?.stdout : null;
-      const parts = context(text, Date.now());
-      if (JSON.stringify(parts) === JSON.stringify(this.context ?? [])) return;
-      this.context = parts;
-      cx.notify();
-    });
+    // The minutes its cache has left go down with nothing else changing.
+    cx.timer.every(30000, (cx) => { if (window()?.visible !== false && this.context?.length) cx.notify(); });
   }
 
   render() {
@@ -76,6 +62,7 @@ export default class Pane extends View {
     const all = panes();
     const p = all.find(p => p.pane === pane);
     if (!p) return div();
+    this.context = p.app === "claude-code" ? context(shared("claude.context")?.[p.terminal], Date.now()) : [];
     const base = theme();
     const background = p.program_background;
     const t = background ? programInk(base, background) : base;

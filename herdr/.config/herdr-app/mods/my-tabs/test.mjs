@@ -37,16 +37,17 @@ assert.deepEqual(go("waiting"), ["badge ", "No agent is waiting for you"]);
 assert.deepEqual(go("back"), []); // the one before is gone
 
 // Closing: an agent's tab and a space's last one get a new terminal in their place, or stay if there is none.
-let model, made, fails;
+let model, made, fails, slow;
 const close = async (command, tabs, { panes = 1, cwd = "/work/app", agent } = {}) => {
   did = []; made = [];
   model = [{ id: "s1", active: true, folder: "/made", tabs: tabs.map((id, i) => ({ id, index: i + 1, active: i === 0, panes })) }, { id: "s2", active: false, folder: "/other", tabs: [{ id: "z", active: true, panes: 1 }] }];
   Object.assign(fake, { agents: () => agent ? [{ tab: agent }] : [], spaces: () => model, panes: () => [{ tab: "a", cwd }], run: (name, args) => did.push([name, args?.id, ...(args?.index ? [args.index] : [])]), notify: ({ title }) => did.push(title),
-    exec: async (_cmd, [, , json]) => { made.push(JSON.parse(json)); return fails(made.at(-1)) ? { code: 1, stderr: "no" } : { code: 0, stdout: '{"tab":"new"}' }; } });
+    exec: async (_cmd, [, , json]) => { made.push(JSON.parse(json)); await slow; return fails(made.at(-1)) ? { code: 1, stderr: "no" } : { code: 0, stdout: '{"tab":"new"}' }; } });
+  bar.closing.clear();
   await Promise.all([bar.jump(command), bar.jump(command)]);
   return [did, made];
 };
-const bar = new Tabs();
+const bar = new Tabs(); bar.closing = new Set();
 fails = () => false;
 assert.deepEqual(await close("close", ["a"]), [[["tab.close", "a"]], [{ space: "s1", folder: "/work/app", focus: true }]]); // pressed twice, once made
 assert.deepEqual(await close("close-z", ["a"]), [[["tab.close", "z"]], [{ space: "s2", folder: "/other", focus: false }]]);
@@ -60,4 +61,23 @@ fails = ({ folder }) => folder; // the folder is gone
 assert.deepEqual(await close("close", ["a"]), [[["tab.close", "a"]], [{ space: "s1", folder: "/work/app", focus: true }, { space: "s1", focus: true }]]);
 fails = () => true;
 assert.deepEqual((await close("close", ["a"]))[0], ["Couldn't close the tab"]);
+// However long the new tab takes, the closing one is hidden meanwhile, a second press makes nothing, another tab can be closed
+// at the same time, and a tab someone else opens meanwhile is not taken for the new one: its id comes from the command.
+fails = () => false;
+let release; slow = new Promise((go) => { release = go; });
+model = [{ id: "s1", active: true, folder: "/made", tabs: ["a", "b", "c"].map((id, i) => ({ id, index: i + 1, active: i === 0, panes: 1 })) }];
+let n = 0; did = []; made = []; bar.closing.clear();
+Object.assign(fake, { agents: () => [{ tab: "a" }, { tab: "b" }], panes: () => [], exec: async (_cmd, [, , json]) => { made.push(JSON.parse(json)); const id = `new${++n}`; await slow; return { code: 0, stdout: JSON.stringify({ tab: id }) }; } });
+const both = [bar.jump("close-a"), bar.jump("close-b"), bar.jump("close-a")];
+assert.deepEqual([...bar.closing], ["a", "b"]);
+assert.equal(made.length, 2);
+model[0].tabs.push({ id: "theirs", index: 4, panes: 1 }); // opened by an agent while it waits
+release(); await Promise.all(both);
+assert.deepEqual(did, [["tab.move", "new1", 1], ["tab.close", "a"], ["tab.move", "new2", 2], ["tab.close", "b"]]);
+// A close Herdr refused leaves the tab open: it is shown again. Output that names no tab: the old tab still closes.
+{ let later; did = []; bar.closing.clear();
+  Object.assign(fake, { exec: async () => ({ code: 0, stdout: "not json" }) });
+  await bar.close("close-a", { notify() {}, timer: { after: (_ms, fn) => { later = fn; } } });
+  assert.deepEqual(did, [["tab.close", "a"]]);
+  assert.ok(bar.closing.has("a")); later({ notify() {} }); assert.ok(!bar.closing.has("a")); }
 console.log("ok");

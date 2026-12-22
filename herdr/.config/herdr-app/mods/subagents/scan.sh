@@ -5,13 +5,18 @@
 #                            they're Claude, a `file`: one JSON line each
 #   scan.sh past <terminal>  that session's 50 latest subagents
 #   scan.sh shells <terminal>  that session's shells (shells.py)
-#   scan.sh context <terminal>  what statusline.sh saved of that session's context, for the pane header
+#   scan.sh id <terminal>    that session's id, for when the terminal's own program isn't Claude itself
+#   scan.sh counts <terminal>  how many of its subagents and of its shells run: "<n> <n>", for the tab bar
 #   scan.sh last <terminal>  what that session asks, or said last: one line, for the notification
-#   scan.sh about <terminal>  for the sidebar: the line of `context`, then that of `last`, or else what it was last told
+#   scan.sh about <session id> <status>  for the sidebar: the line of `last`, or else what it was last told.
+#                            <status> is the terminal's report as JSON, so nothing is asked of hc.
+#   scan.sh subs <session id>  for the sidebar: that session's subagents as `live` lists them, without the `hc run` ones
 #   scan.sh show <file>      a transcript's last 300 steps, one JSON line each
 root=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 # Raw `"type":"x"` only matches real entries: inside message text the quotes are escaped.
 entries() { grep -E '"type":"(user|assistant)"' "$@"; }
+# The last $2 MB of file $1, from a 1 MB boundary. Not `tail -c`: on macOS it takes 100 ms on a 100 MB transcript.
+ending() { [ -f "$1" ] || return 0; dd if="$1" bs=1048576 skip=$(( $(wc -c < "$1") / 1048576 > $2 ? $(wc -c < "$1") / 1048576 - $2 : 0 )) 2>/dev/null; }
 steps='def summary: .description // .file_path // .command // .pattern // .query // .url // .prompt // ([.[] | strings] | first) // "";
   def plain: if type == "string" then . else [.[]? | .text? // empty] | join("\n") end;
   def steps: .type as $who | (.message.content | if type == "string" then [{type: "text", text: .}] else . end)[]
@@ -69,24 +74,25 @@ session_of() {
   done | sort -k 1,1rn -k 2,2rn | head -n 1 | cut -d ' ' -f 3-
 }
 
-current=$(session_of "$2")
-id=$([ -n "$current" ] && jq -r '.sessionId // empty' "$current")
+if [ "$1" = about ]; then id=$2 status=$3
+elif [ "$1" = subs ]; then id=$2 current=$(grep -lF "\"sessionId\":\"$2\"" "$root"/sessions/*.json 2>/dev/null | head -n 1); : "${current:=/dev/null}"
+else
+  current=$(session_of "$2")
+  id=$([ -n "$current" ] && jq -r '.sessionId // empty' "$current")
+fi
 
-if [ "$1" = context ]; then [ -z "$id" ] || cat "$HOME/.cache/claude-context/$id" 2>/dev/null; exit 0; fi
+if [ "$1" = id ]; then echo "$id"; exit 0; fi
 
 if [ "$1" = last ] || [ "$1" = about ]; then
-  status=$(hc get "$2" --json 2>/dev/null | jq -c '.status // {}')
+  [ "$1" = about ] || status=$(hc get "$2" --json 2>/dev/null | jq -c '.status // {}')
   [ -n "$status" ] || status='{}'
   told= file=/dev/null
   for found in "$root"/projects/*/"${id:-none}".jsonl; do [ ! -f "$found" ] || file=$found; done
   # What it is doing now says enough for the sidebar, which asks often.
   if [ "$1" = about ] && printf '%s' "$status" | jq -e '.state == "working" and (.msg // "") != ""' >/dev/null; then file=/dev/null; fi
   # Only a transcript's end: a long session's is 100 MB.
-  if [ "$1" = about ]; then
-    printf '%s\n' "$([ -z "$id" ] || cat "$HOME/.cache/claude-context/$id" 2>/dev/null)"
-    told=$(tail -c 4000000 "$file" | grep '"type":"last-prompt"' | tail -n 1 | jq -r '.lastPrompt // ""')
-  fi
-  tail -c 4000000 "$file" | entries | tail -n 40 | jq -rRn --argjson status "$status" --arg told "$told" "$steps"'
+  [ "$1" != about ] || told=$(ending "$file" 4 | grep '"type":"last-prompt"' | tail -n 1 | jq -r '.lastPrompt // ""')
+  ending "$file" 4 | entries | tail -n 40 | jq -rRn --argjson status "$status" --arg told "$told" "$steps"'
     def line: gsub("\\[(?<text>[^\\]]*)\\]\\([^)]*\\)"; .text) | gsub("[*`]"; "") | sub("^[^\\p{L}\\p{N}]+"; "") | sub("^result: "; "")
       | if length > 200 then .[:199] + "…" else . end;
     [inputs | fromjson? | select(.isSidechain != true)] as $all
@@ -115,29 +121,46 @@ if [ "$1" = past ]; then
   exit 0
 fi
 
-jq -cn --arg session "$id" '{session: $session}'
+live() {
+  jq -cn --arg session "$id" '{session: $session}'
 
-hc ls --json 2>/dev/null | jq -c --arg parent "$2" '.terminals[] | select(.parent == $parent and .state == "live" and .status)' | while IFS= read -r helper; do
-  terminal=$(printf '%s' "$helper" | jq -r .address)
-  session=$(session_of "$terminal")
-  file= bytes=0 model=
-  if [ -f "$session" ]; then
-    for found in "$root"/projects/*/"$(jq -r .sessionId "$session")".jsonl; do
-      [ -f "$found" ] && file=$found bytes=$(wc -c < "$found") model=$(tail -c 400000 "$found" | grep -oE '"model":"claude-[^"]*"' | tail -n 1 | cut -d '"' -f 4)
-    done
-  else session=/dev/null; fi
-  printf '%s' "$helper" | jq -c --arg file "$file" --arg model "$model" --argjson bytes "$bytes" --slurpfile session "$session" \
-    '$session[0] as $s | {file: $file, bytes: $bytes, terminal: .address, state: (if .status == "working" then "running" else .status end),
-      title: (.name // .title // .address), type: (.template // .agent // ""), $model, started: ($s.startedAt // 0), updated: ($s.statusUpdatedAt // 0), step: ""}'
-done
-
-[ -n "$id" ] || exit 0
-for dir in "$root"/projects/*/"$id"/subagents; do
-  [ -d "$dir" ] || continue
-  {
-    find "$dir" -name 'agent-*.meta.json' -exec grep -LE '"finished": *true' {} + | sed 's/\.meta\.json$/.jsonl/'
-    find "$dir" -name 'agent-*.jsonl' -mmin -10
-  } | sort -u | while IFS= read -r file; do
-    describe "$file" "$current" false
+  hc ls --json 2>/dev/null | jq -c --arg parent "$1" '.terminals[] | select(.parent == $parent and .state == "live" and .status)' | while IFS= read -r helper; do
+    terminal=$(printf '%s' "$helper" | jq -r .address)
+    session=$(session_of "$terminal")
+    file= bytes=0 model=
+    if [ -f "$session" ]; then
+      for found in "$root"/projects/*/"$(jq -r .sessionId "$session")".jsonl; do
+        [ -f "$found" ] && file=$found bytes=$(wc -c < "$found") model=$(ending "$found" 1 | grep -oE '"model":"claude-[^"]*"' | tail -n 1 | cut -d '"' -f 4)
+      done
+    else session=/dev/null; fi
+    printf '%s' "$helper" | jq -c --arg file "$file" --arg model "$model" --argjson bytes "$bytes" --slurpfile session "$session" \
+      '$session[0] as $s | {file: $file, bytes: $bytes, terminal: .address, state: (if .status == "working" then "running" else .status end),
+        title: (.name // .title // .address), type: (.template // .agent // ""), $model, started: ($s.startedAt // 0), updated: ($s.statusUpdatedAt // 0), step: ""}'
   done
-done
+
+  recent
+}
+
+# The session's subagents that run, or ended in the last 10 minutes.
+recent() {
+  [ -n "$id" ] || return 0
+  for dir in "$root"/projects/*/"$id"/subagents; do
+    [ -d "$dir" ] || continue
+    {
+      find "$dir" -name 'agent-*.meta.json' -exec grep -LE '"finished": *true' {} + | sed 's/\.meta\.json$/.jsonl/'
+      find "$dir" -name 'agent-*.jsonl' -mmin -10
+    } | sort -u | while IFS= read -r file; do
+      describe "$file" "$current" false
+    done
+  done
+}
+
+if [ "$1" = subs ]; then recent; exit 0; fi
+
+if [ "$1" = counts ]; then
+  shells=$([ -z "$id" ] || python3 "$(dirname "$0")/shells.py" list "$id" | grep -c '"state": "running"')
+  echo "$(live "$2" | grep -c '"state":"running"') ${shells:-0}"
+  exit 0
+fi
+
+live "$2"

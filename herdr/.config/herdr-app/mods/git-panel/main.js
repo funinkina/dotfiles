@@ -4,13 +4,115 @@ var __export = (target2, all) => {
     __defProp(target2, name, { get: all[name], enumerable: true });
 };
 
+// src/rows.js
+import { View, div } from "gpui-kit";
+var LISTS = /* @__PURE__ */ new Map();
+var Row = class extends View {
+  init({ list, key }) {
+    this.row = LISTS.get(list)?.get(key);
+  }
+  render() {
+    return this.row?.build() ?? div();
+  }
+};
+var Rows = class {
+  constructor(cx) {
+    this.gen = 0;
+    this.parts = /* @__PURE__ */ new Map();
+    const list = `${Date.now()}-${LISTS.size}`;
+    LISTS.set(list, this.parts);
+    this.wake = () => {
+      this.woken = true;
+      this.resume?.();
+    };
+    cx.spawn(async (cx2) => {
+      for (let failed = 0; failed < 3; ) {
+        while (!this.woken) await new Promise((resume) => {
+          this.resume = resume;
+        });
+        this.woken = false;
+        try {
+          const made = [];
+          for (const view of this.lost?.splice(0) ?? []) try {
+            view.release();
+          } catch {
+          }
+          for (const [key, part] of this.parts) {
+            if (!part.used) {
+              part.view?.release();
+              this.parts.delete(key);
+            } else if (!part.view) made.push([part, cx2.new(Row, { list, key }), part.next, key]);
+            else if (part.sig !== part.next) {
+              cx2.notify(part.view);
+              part.sig = part.next;
+            }
+          }
+          if (made.length) await cx2.sleep(0);
+          for (const [part, view, sig, key] of made) if (this.parts.get(key) === part) Object.assign(part, { view, sig });
+          else view.release();
+          if (made.length) cx2.timer.after(500, (cx3) => {
+            for (const [part, view, , key] of made) if (this.parts.get(key) === part && part.view === view) cx3.notify(view);
+          });
+        } catch {
+          failed++;
+          for (const part of this.parts.values()) try {
+            part.view?.release();
+          } catch {
+          }
+          this.parts.clear();
+          this.gen++;
+          cx2.notify();
+        }
+      }
+      this.wake = null;
+    });
+  }
+  // Around one drawing of the list.
+  // `all`: what every row shows. A change in it draws them all again.
+  begin(all) {
+    if (this.drawing) {
+      this.lost = [...this.lost ?? [], ...[...this.parts.values()].map((p) => p.view).filter(Boolean)];
+      this.parts.clear();
+      this.gen++;
+    }
+    this.drawing = true;
+    const same = all === this.all;
+    this.all = all;
+    if (!same) this.gen++;
+    for (const part of this.parts.values()) {
+      part.used = false;
+      if (!same) part.sig = void 0;
+    }
+    this.due = false;
+  }
+  end() {
+    this.drawing = false;
+    if (this.lost?.length) this.due = true;
+    if (this.due) return this.wake?.();
+    for (const part of this.parts.values()) if (!part.used) return this.wake?.();
+  }
+  // A row's view, once it shows what `sig` (a string) says; until then (one frame) the row is drawn in place.
+  row(key, sig, build) {
+    if (!this.wake) return build();
+    let part = this.parts.get(key);
+    if (part?.used) return build();
+    if (!part) this.parts.set(key, part = {});
+    part.used = true;
+    part.next = sig;
+    part.build = build;
+    if (part.view && part.sig === sig) return part.view;
+    this.due = true;
+    return build();
+  }
+};
+
 // src/main.js
-import { View, div as div6, svg as svg4, PathBuilder } from "gpui-kit";
+import { View as View2, div as div7, svg as svg4, PathBuilder } from "gpui-kit";
 import { v_flex as v_flex6, h_flex as h_flex6, TextareaState, Textarea, InputState as InputState3, Input as Input3, Scrollbar as Scrollbar2, v_virtual_list as v_virtual_list2, VirtualListScrollHandle as VirtualListScrollHandle2 } from "gpui-base";
 import { spaces as spaces3, panes as panes2, focused, exec as exec9, readTextFile, watchFolder, theme as theme6, settings as settings3, props as props6, openOverlay as openOverlay2, nextCommand as nextCommand2, run as run2, shared as shared3, layout as layout2, checking, window as app } from "herdr";
 
 // src/menu.js
-import { div, svg } from "gpui-kit";
+import { div as div2, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, openOverlay, theme } from "herdr";
 
@@ -736,7 +838,7 @@ var ICON = {
   check: "mods/workspace-chrome/check.svg"
 };
 var short = (sha) => sha.slice(0, 7);
-var stands = (t, s) => h_flex().flex_none().gap(5).items_center().text_size(11).text_color(t.dim).when(Boolean(s.branch), (e) => e.child(div().max_w(110).truncate().child(s.branch))).when(Boolean(s.changes), (e) => e.child(h_flex().gap(3).items_center().text_color(t.blocked).child(div().w(6).h(6).rounded(3).bg(t.blocked)).child(String(s.changes)))).when(Boolean(s.ahead), (e) => e.child(div().child(`↑${s.ahead}`))).when(Boolean(s.behind), (e) => e.child(div().child(`↓${s.behind}`)));
+var stands = (t, s) => h_flex().flex_none().gap(5).items_center().text_size(11).text_color(t.dim).when(Boolean(s.branch), (e) => e.child(div2().max_w(110).truncate().child(s.branch))).when(Boolean(s.changes), (e) => e.child(h_flex().gap(3).items_center().text_color(t.blocked).child(div2().w(6).h(6).rounded(3).bg(t.blocked)).child(String(s.changes)))).when(Boolean(s.ahead), (e) => e.child(div2().child(`↑${s.ahead}`))).when(Boolean(s.behind), (e) => e.child(div2().child(`↓${s.behind}`)));
 function rows(m) {
   const out = [];
   const at = { root: m.root, on: m.on };
@@ -924,12 +1026,12 @@ var Menu = class {
       } else if (e.key === "escape") closeOverlay(p.overlay);
       else return;
       cx.notify();
-    }).children(list.map((r, i) => v_flex().flex_none().when(Boolean(r.rule), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border))).child(r.section ? div().px(8).pt(3).pb(4).text_size(11).text_color(t.dim).truncate().child(r.section) : h_flex().id(`mi-${i}`).h(ROW).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).when(choices[this.at] === r, (el) => el.bg(t.selected)).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => choose(r)).child(ICON[r.icon] ? svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted) : div().w(14).flex_none()).child(div().flex_1().min_w(0).truncate().when(Boolean(r.tip), (el) => el.tooltip(r.tip)).child(r.label)).when(Boolean(r.state), (el) => el.child(stands(t, r.state))))));
+    }).children(list.map((r, i) => v_flex().flex_none().when(Boolean(r.rule), (el) => el.child(div2().mx(7).my(4).h(1).bg(t.border))).child(r.section ? div2().px(8).pt(3).pb(4).text_size(11).text_color(t.dim).truncate().child(r.section) : h_flex().id(`mi-${i}`).h(ROW).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).when(choices[this.at] === r, (el) => el.bg(t.selected)).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => choose(r)).child(ICON[r.icon] ? svg(ICON[r.icon]).size(14).flex_none().text_color(t.muted) : div2().w(14).flex_none()).child(div2().flex_1().min_w(0).truncate().when(Boolean(r.tip), (el) => el.tooltip(r.tip)).child(r.label)).when(Boolean(r.state), (el) => el.child(stands(t, r.state))))));
   }
 };
 
 // src/naming.js
-import { div as div2 } from "gpui-kit";
+import { div as div3 } from "gpui-kit";
 import { v_flex as v_flex2, h_flex as h_flex2, InputState, Input } from "gpui-base";
 import { props as props2, closeOverlay as closeOverlay2, theme as theme2 } from "herdr";
 var Naming = class {
@@ -975,12 +1077,12 @@ var Naming = class {
         closeOverlay2(p.overlay);
         cx.stop_propagation();
       }
-    }).w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground).child(h_flex2().items_center().gap(8).child(div2().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(title)).child(div2().flex_none().text_size(11).text_color(t.dim).child("Esc"))).child(div2().pt(16).pb(7).text_size(11.5).text_color(t.dim).child(n.what === "branch" && n.go ? "Name (it is switched to)" : "Name")).child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(error ? t.blocked : this.inputFocused ? t.accent : t.input).bg(t.background).text_size(12.8).text_color(t.foreground)).child(div2().h(18).pt(5).text_size(11).text_color(t.blocked).child(error ?? "")).child(h_flex2().pt(14).gap(8).justify_end().child(button2("nm-cancel", "Cancel", false, () => closeOverlay2(p.overlay))).child(button2("nm-save", "Create", true, () => this.submit())));
+    }).w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground).child(h_flex2().items_center().gap(8).child(div3().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(title)).child(div3().flex_none().text_size(11).text_color(t.dim).child("Esc"))).child(div3().pt(16).pb(7).text_size(11.5).text_color(t.dim).child(n.what === "branch" && n.go ? "Name (it is switched to)" : "Name")).child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(error ? t.blocked : this.inputFocused ? t.accent : t.input).bg(t.background).text_size(12.8).text_color(t.foreground)).child(div3().h(18).pt(5).text_size(11).text_color(t.blocked).child(error ?? "")).child(h_flex2().pt(14).gap(8).justify_end().child(button2("nm-cancel", "Cancel", false, () => closeOverlay2(p.overlay))).child(button2("nm-save", "Create", true, () => this.submit())));
   }
 };
 
 // src/review-base.js
-import { div as div3, svg as svg2 } from "gpui-kit";
+import { div as div4, svg as svg2 } from "gpui-kit";
 import { v_flex as v_flex3, h_flex as h_flex3, InputState as InputState2, Input as Input2, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { props as props3, closeOverlay as closeOverlay3, theme as theme3, nextCommand, keys } from "herdr";
 var CHROME = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -999,7 +1101,7 @@ function bind(cx) {
 var label = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
 function missingUpstreamBadge(t, branch) {
   const tip = branch.upstream ? `Git can no longer find ${branch.upstream}` : "Git can no longer find the configured upstream";
-  return div3().flex_none().text_size(10.5).text_color(t.ansi1).tooltip(tip).child("Upstream missing");
+  return div4().flex_none().text_size(10.5).text_color(t.ansi1).tooltip(tip).child("Upstream missing");
 }
 var BranchPicker = class {
   init(cx) {
@@ -1045,7 +1147,7 @@ var BranchPicker = class {
   }
   row(t, row, selected) {
     const state3 = row.current ? "Current" : row.checkedOut ? "In a worktree" : row.remote ? "Remote" : "";
-    return h_flex3().w_full().h(ROW2).px(8).gap(8).items_center().rounded(6).cursor_pointer().bg(selected ? t.selected : t.popover).child(svg2(CHROME(row.current ? "check" : "git-branch")).size(13).flex_none().text_color(selected ? t.accent : t.dim)).child(v_flex3().flex_1().min_w(0).gap(1).child(div3().truncate().text_size(12.5).text_color(t.foreground).child(row.name)).when(Boolean(row.subject), (e) => e.child(div3().truncate().text_size(11).text_color(t.muted).child(row.subject)))).child(h_flex3().flex_none().gap(6).items_center().text_size(11).when(Boolean(row.gone), (e) => e.child(missingUpstreamBadge(t, row))).when(Boolean(row.ahead), (e) => e.child(div3().text_color(t.ansi2).child(`↑${row.ahead}`))).when(Boolean(row.behind), (e) => e.child(div3().text_color(t.muted).child(`↓${row.behind}`))).when(Boolean(state3), (e) => e.child(div3().text_color(t.dim).child(state3))));
+    return h_flex3().w_full().h(ROW2).px(8).gap(8).items_center().rounded(6).cursor_pointer().bg(selected ? t.selected : t.popover).child(svg2(CHROME(row.current ? "check" : "git-branch")).size(13).flex_none().text_color(selected ? t.accent : t.dim)).child(v_flex3().flex_1().min_w(0).gap(1).child(div4().truncate().text_size(12.5).text_color(t.foreground).child(row.name)).when(Boolean(row.subject), (e) => e.child(div4().truncate().text_size(11).text_color(t.muted).child(row.subject)))).child(h_flex3().flex_none().gap(6).items_center().text_size(11).when(Boolean(row.gone), (e) => e.child(missingUpstreamBadge(t, row))).when(Boolean(row.ahead), (e) => e.child(div4().text_color(t.ansi2).child(`↑${row.ahead}`))).when(Boolean(row.behind), (e) => e.child(div4().text_color(t.muted).child(`↓${row.behind}`))).when(Boolean(state3), (e) => e.child(div4().text_color(t.dim).child(state3))));
   }
   render(cx) {
     if (bound !== JSON.stringify(keys())) cx.spawn(async (cx2) => {
@@ -1055,18 +1157,18 @@ var BranchPicker = class {
     const t = theme3(), rows2 = this.matches, selected = this.at;
     const active = rows2[selected];
     const action = this.review ? "compare" : active?.checkedOut && !active.current ? "go to checkout" : "switch";
-    return v_flex3().id("git-branch-picker").key_context("GitBranchPicker").size_full().min_h(0).items_stretch().p(14).gap(8).bg(t.popover).text_color(t.foreground).child(div3().truncate().font_semibold().child(this.review ? "Review " + label(this.target.branch) : "Switch branch")).child(Input2.new(this.input).w_full().h(32).px(8).rounded(6).border_1().border_color(t.input).bg(t.background)).child(div3().flex_1().min_h(0).relative().child(div3().absolute().inset_0().child(rows2.length ? v_virtual_list(
+    return v_flex3().id("git-branch-picker").key_context("GitBranchPicker").size_full().min_h(0).items_stretch().p(14).gap(8).bg(t.popover).text_color(t.foreground).child(div4().truncate().font_semibold().child(this.review ? "Review " + label(this.target.branch) : "Switch branch")).child(Input2.new(this.input).w_full().h(32).px(8).rounded(6).border_1().border_color(t.input).bg(t.background)).child(div4().flex_1().min_h(0).relative().child(div4().absolute().inset_0().child(rows2.length ? v_virtual_list(
       "git-branch-matches",
       rows2.length,
       ROW2,
       (i) => rows2[i].ref,
       (range) => rows2.slice(range.start, range.end).map((row, i) => this.row(t, row, range.start + i === selected))
-    ).size_full().track_scroll(this.scroll).on_item_click((ref) => this.pick(rows2.find((row) => row.ref === ref))) : div3().p(6).text_color(t.dim).child("No matching branches"))).when(rows2.length > 0, (e) => e.child(Scrollbar.vertical("git-branch-matches").viewport_from_layout().absolute().inset_0()))).child(div3().px(6).text_size(11).text_color(t.dim).child(this.review ? "↑ ↓  Navigate   ·   Enter to compare from the common ancestor" : `↑ ↓  Navigate   ·   Enter to ${action}`));
+    ).size_full().track_scroll(this.scroll).on_item_click((ref) => this.pick(rows2.find((row) => row.ref === ref))) : div4().p(6).text_color(t.dim).child("No matching branches"))).when(rows2.length > 0, (e) => e.child(Scrollbar.vertical("git-branch-matches").viewport_from_layout().absolute().inset_0()))).child(div4().px(6).text_size(11).text_color(t.dim).child(this.review ? "↑ ↓  Navigate   ·   Enter to compare from the common ancestor" : `↑ ↓  Navigate   ·   Enter to ${action}`));
   }
 };
 
 // src/confirm.js
-import { div as div4, svg as svg3 } from "gpui-kit";
+import { div as div5, svg as svg3 } from "gpui-kit";
 import { Checkbox, v_flex as v_flex4, h_flex as h_flex4 } from "gpui-base";
 import { props as props4, closeOverlay as closeOverlay4, theme as theme4 } from "herdr";
 var Confirm = class {
@@ -1095,7 +1197,7 @@ var Confirm = class {
       } else if (e.key === "escape") closeOverlay4(p.overlay);
       else return;
       cx.stop_propagation();
-    }).size_full().min_h(0).p(18).gap(12).rounded(8).bg(t.popover).text_size(13).child(h_flex4().items_center().gap(8).child(div4().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).when(c.request?.op === "branch-delete", (el) => el.id("branch-title").tooltip(c.request.name)).child(c.title ?? "Are you sure?")).child(div4().flex_none().text_size(11).text_color(t.dim).child("Esc"))).child(div4().flex_1().min_h(0).text_color(t.muted).child(c.detail ?? "")).when(discardAll, (el) => el.child(
+    }).size_full().min_h(0).p(18).gap(12).rounded(8).bg(t.popover).text_size(13).child(h_flex4().items_center().gap(8).child(div5().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).when(c.request?.op === "branch-delete", (el) => el.id("branch-title").tooltip(c.request.name)).child(c.title ?? "Are you sure?")).child(div5().flex_none().text_size(11).text_color(t.dim).child("Esc"))).child(div5().flex_1().min_h(0).text_color(t.muted).child(c.detail ?? "")).when(discardAll, (el) => el.child(
       Checkbox.new("include-untracked").checked(this.includeUntracked).flex_none().h(26).px(4).justify_center().rounded(5).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).on_change((checked, cx) => {
         this.includeUntracked = checked;
         cx.notify();
@@ -1116,11 +1218,11 @@ var Confirm = class {
 };
 
 // src/failure.js
-import { div as div5 } from "gpui-kit";
+import { div as div6 } from "gpui-kit";
 import { v_flex as v_flex5, h_flex as h_flex5, Editor, EditorState } from "gpui-base";
 import { closeOverlay as closeOverlay5, props as props5, settings as settings2, theme as theme5 } from "herdr";
 function button(t, id, label2, click) {
-  return div5().id(id).flex_none().px(9).py(5).rounded(5).cursor_pointer().bg(t.raised).hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => click(cx)).child(label2);
+  return div6().id(id).flex_none().px(9).py(5).rounded(5).cursor_pointer().bg(t.raised).hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => click(cx)).child(label2);
 }
 var Failure = class {
   init(cx) {
@@ -1176,11 +1278,11 @@ var Failure = class {
         cx.stop_propagation();
         closeOverlay5(this.overlay);
       }
-    }).child(h_flex5().items_center().gap(8).child(div5().flex_1().truncate().font_semibold().text_size(15).child(run3.name || "Failed workflow")).child(button(t, "ci-web", `Open on ${this.forge.WORDS.name}`, (cx) => cx.open_url(run3.url))).child(button(t, "ci-close", "Close", () => closeOverlay5(this.overlay)))).when(this.jobs.length > 0, (el) => el.child(v_flex5().id("ci-jobs").flex_none().h(Math.min(116, 27 * this.jobs.length)).overflow_y_scrollbar().children(this.jobs.map((j) => h_flex5().id(`ci-job-${j.id}`).h(27).flex_none().items_center().px(7).gap(6).rounded(4).cursor_pointer().when(j.id === job?.id, (row) => row.bg(t.selected)).hover((row) => row.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.select(j, cx)).child(div5().w(6).h(6).rounded(3).bg(t.blocked)).child(div5().flex_1().truncate().child(j.name)).child(div5().flex_none().text_color(t.muted).child(j.conclusion)))))).when(Boolean(job), (el) => el.child(h_flex5().items_center().gap(6).child(div5().flex_1().truncate().tooltip(job.steps.join("\n") || job.name).font_medium().child(job.steps.join(" · ") || job.name)).when(Boolean(this.log), (row) => row.child(button(t, "ci-copy", this.copied ? "Copied" : "Copy log", (cx) => {
+    }).child(h_flex5().items_center().gap(8).child(div6().flex_1().truncate().font_semibold().text_size(15).child(run3.name || "Failed workflow")).child(button(t, "ci-web", `Open on ${this.forge.WORDS.name}`, (cx) => cx.open_url(run3.url))).child(button(t, "ci-close", "Close", () => closeOverlay5(this.overlay)))).when(this.jobs.length > 0, (el) => el.child(v_flex5().id("ci-jobs").flex_none().h(Math.min(116, 27 * this.jobs.length)).overflow_y_scrollbar().children(this.jobs.map((j) => h_flex5().id(`ci-job-${j.id}`).h(27).flex_none().items_center().px(7).gap(6).rounded(4).cursor_pointer().when(j.id === job?.id, (row) => row.bg(t.selected)).hover((row) => row.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.select(j, cx)).child(div6().w(6).h(6).rounded(3).bg(t.blocked)).child(div6().flex_1().truncate().child(j.name)).child(div6().flex_none().text_color(t.muted).child(j.conclusion)))))).when(Boolean(job), (el) => el.child(h_flex5().items_center().gap(6).child(div6().flex_1().truncate().tooltip(job.steps.join("\n") || job.name).font_medium().child(job.steps.join(" · ") || job.name)).when(Boolean(this.log), (row) => row.child(button(t, "ci-copy", this.copied ? "Copied" : "Copy log", (cx) => {
       cx.write_to_clipboard(this.log);
       this.copied = true;
       cx.notify();
-    }))))).child(this.message ? div5().flex_1().min_h(0).p(8).text_color(t.muted).child(this.message) : Editor.new(this.output).flex_1().min_h(0).font_family(settings2().font_family).text_size(12));
+    }))))).child(this.message ? div6().flex_1().min_h(0).p(8).text_color(t.muted).child(this.message) : Editor.new(this.output).flex_1().min_h(0).font_family(settings2().font_family).text_size(12));
   }
 };
 
@@ -1615,7 +1717,7 @@ function inSheet() {
   };
   return walk(layout2(), false) === true;
 }
-var GitPanel = class extends View {
+var GitPanel = class extends View2 {
   init(_props, cx) {
     const p = props6();
     const Other = p?.reviewBase || p?.branchPicker ? BranchPicker : p?.failure ? Failure : p?.menu ? Menu : p?.naming ? Naming : p?.confirm ? Confirm : null;
@@ -1693,6 +1795,7 @@ var GitPanel = class extends View {
     this.reset();
     if (typeof p?.hot === "string") this.hot = p.hot;
     if (checking()) return;
+    this.list = new Rows(cx);
     this.checkWriters(cx);
     cx.timer.every(TICK, (cx2) => this.tick(cx2));
     cx.spawn(async (cx2) => {
@@ -2620,7 +2723,7 @@ var GitPanel = class extends View {
   author(name, t) {
     const palette = [t.ansi4, t.ansi2, t.ansi5, t.ansi3, t.ansi6, t.ansi1, t.ansi12, t.ansi10, t.ansi13, t.ansi11, t.ansi14, t.ansi9];
     const color = palette[Math.abs(hash(name)) % palette.length];
-    return div6().flex_none().w(AVATAR).h(AVATAR).rounded(AVATAR / 2).bg(color + "30").flex().items_center().justify_center().text_size(8.5).font_semibold().text_color(color).child(initials(name));
+    return div7().flex_none().w(AVATAR).h(AVATAR).rounded(AVATAR / 2).bg(color + "30").flex().items_center().justify_center().text_size(8.5).font_semibold().text_color(color).child(initials(name));
   }
   // One line of the graph, as a shape. The same few shapes make every row, so each is made
   // once and kept: making them again on every draw fills the memory all mods share.
@@ -2642,14 +2745,14 @@ var GitPanel = class extends View {
   cell(row, commit, t, head) {
     const x = (lane) => PAD + Math.min(lane, LANES - 1) * LANE, ys = [0, ROW3 / 2, ROW3];
     const color = this.color(t, row.color), cx = x(row.lane);
-    const el = div6().relative().w(PAD * 2 + (this.width - 1) * LANE).h(ROW3).flex_none();
+    const el = div7().relative().w(PAD * 2 + (this.width - 1) * LANE).h(ROW3).flex_none();
     for (const [a, ay, b, by, c, loose] of row.lines) {
       el.child(window.paint_path(this.path(x(a), ys[ay], x(b), ys[by], loose ? 1 : 0), this.color(t, c)).absolute().top(0).left(0).size_full());
     }
     const work = commit.sha === WORK, merge = commit.parents.length > 1;
-    if (head) el.child(div6().absolute().left(cx - 5).top(ROW3 / 2 - 5).w(10).h(10).rounded(5).bg(t.background).border(2).border_color(color));
-    else if (work || merge) el.child(div6().absolute().left(cx - 4).top(ROW3 / 2 - 4).w(8).h(8).rounded(4).bg(t.background).border(1.5).border_color(color));
-    else el.child(div6().absolute().left(cx - 3.5).top(ROW3 / 2 - 3.5).w(7).h(7).rounded(3.5).bg(color));
+    if (head) el.child(div7().absolute().left(cx - 5).top(ROW3 / 2 - 5).w(10).h(10).rounded(5).bg(t.background).border(2).border_color(color));
+    else if (work || merge) el.child(div7().absolute().left(cx - 4).top(ROW3 / 2 - 4).w(8).h(8).rounded(4).bg(t.background).border(1.5).border_color(color));
+    else el.child(div7().absolute().left(cx - 3.5).top(ROW3 / 2 - 3.5).w(7).h(7).rounded(3.5).bg(color));
     return el;
   }
   pill(p, t, color) {
@@ -2660,44 +2763,47 @@ var GitPanel = class extends View {
     else el.border_1().border_color(t.border).text_color(t.muted);
     if (branchPill(p)) el.id(`git-graph-branch-${p.kind}-${p.name}`).tooltip(p.name);
     if (p.kind === "tag") el.child(svg4(ICON2("tag")).size(9).flex_none());
-    el.child(div6().min_w(0).truncate().child(p.name));
+    el.child(div7().min_w(0).truncate().child(p.name));
     if (p.synced) el.child(svg4(ICON2("remote")).size(9).flex_none().opacity(0.75));
     return el;
   }
+  // How wide a row of the graph is: asked once for the rows in view, not by each.
+  wide() {
+    const zoom = Number(settings3()?.zoom) || 1;
+    return this.scroll?.viewport_size?.().width || (this.size?.width ?? 0) / zoom;
+  }
   // `end`: "from" or "to" on the two rows of a comparison.
-  graphRow(c, row, pills, t, end) {
+  graphRow(c, row, pills, t, end, wide = this.wide()) {
     const work = c.sha === WORK;
     const selected = work ? this.sel?.kind === "work" : this.sel?.kind === "commit" && (this.sel.sha === c.sha || this.sel.other === c.sha);
     const runState = this.hub?.runs?.[c.sha]?.state;
-    const zoom = Number(settings3()?.zoom) || 1;
-    const wide = this.scroll?.viewport_size?.().width || (this.size?.width ?? 0) / zoom;
     const el = h_flex6().w(wide > 0 ? wide : "auto").max_w_full().min_w(0).overflow_hidden().h(ROW3).flex_none().pr(10).gap(6).items_center().cursor_pointer().when(selected, (e) => e.bg(t.selected)).when(!selected, (e) => e.hover((s) => s.bg(t.hover))).child(this.cell(row, c, t, c.sha === this.status.oid));
-    if (pills.length) el.child(h_flex6().flex_shrink(1).min_w(0).max_w("52%").gap(4).items_center().overflow_hidden().children(pills.slice(0, 2).map((p) => this.pill(p, t, this.color(t, row.color)))).when(pills.length > 2, (e) => e.child(div6().flex_none().text_size(10.5).text_color(t.dim).child(`+${pills.length - 2}`))));
+    if (pills.length) el.child(h_flex6().flex_shrink(1).min_w(0).max_w("52%").gap(4).items_center().overflow_hidden().children(pills.slice(0, 2).map((p) => this.pill(p, t, this.color(t, row.color)))).when(pills.length > 2, (e) => e.child(div7().flex_none().text_size(10.5).text_color(t.dim).child(`+${pills.length - 2}`))));
     if (work) {
       const n = this.status.staged.length + this.status.unstaged.length;
-      el.child(div6().flex_1().min_w(0).truncate().text_color(t.muted).child(`Uncommitted changes (${n})`));
+      el.child(div7().flex_1().min_w(0).truncate().text_color(t.muted).child(`Uncommitted changes (${n})`));
     } else {
-      el.child(div6().flex_1().min_w(0).truncate().text_color(c.parents.length > 1 ? t.muted : t.foreground).child(c.subject));
-      if (end) el.child(div6().flex_none().text_size(10).text_color(t.accent).child(end));
-      if (runState) el.child(div6().flex_none().w(6).h(6).rounded(3).bg(checkColor(t, runState)));
+      el.child(div7().flex_1().min_w(0).truncate().text_color(c.parents.length > 1 ? t.muted : t.foreground).child(c.subject));
+      if (end) el.child(div7().flex_none().text_size(10).text_color(t.accent).child(end));
+      if (runState) el.child(div7().flex_none().w(6).h(6).rounded(3).bg(checkColor(t, runState)));
       el.child(this.author(c.author, t));
-      el.child(div6().flex_none().min_w(AGO).flex().justify_end().text_size(10.5).text_color(t.dim).child(ago(c.time)));
+      el.child(div7().flex_none().min_w(AGO).flex().justify_end().text_size(10.5).text_color(t.dim).child(ago(c.time)));
     }
     return el;
   }
   graph(t) {
     const commits = this.commits, rows2 = this.rows, pills = this.pills, n = commits.length, root = this.root, on = this.on;
     const pair = this.pair(), end = (sha) => !pair ? null : sha === pair.from.sha ? "from" : sha === pair.to.sha ? "to" : null;
-    if (!n) return div6().flex_1().min_h(0).p(14).text_color(t.dim).child(this.error ?? (this.loading ? "Reading the repository…" : "No commits yet"));
-    return v_flex6().flex_1().min_h(0).child(div6().flex_1().min_h(0).relative().on_scroll_wheel((_e, cx) => {
+    if (!n) return div7().flex_1().min_h(0).p(14).text_color(t.dim).child(this.error ?? (this.loading ? "Reading the repository…" : "No commits yet"));
+    return v_flex6().flex_1().min_h(0).child(div7().flex_1().min_h(0).relative().on_scroll_wheel((_e, cx) => {
       if (this.nearEnd()) this.loadMore(cx);
     }).on_mouse_down("left", (e) => {
       this.adding = this.adds(e.modifiers);
     }).child(v_virtual_list2("git-panel", n, ROW3, (i) => commits[i].sha, (range) => {
-      const out = [];
+      const out = [], wide = this.wide();
       for (let i = range.start; i < Math.min(n, range.end); i++) {
         const c = commits[i];
-        out.push(this.graphRow(c, rows2[i], pills.get(c.sha) ?? [], t, end(c.sha)));
+        out.push(this.graphRow(c, rows2[i], pills.get(c.sha) ?? [], t, end(c.sha), wide));
       }
       return out;
     }).track_scroll(this.scroll).size_full().on_item_click((sha, cx) => {
@@ -2726,7 +2832,7 @@ var GitPanel = class extends View {
       cx.stop_propagation();
       if (!off && this.settled()) act(cx);
       cx.notify();
-    }).child(o.spin ? svg4(CHROME2("spinner")).size(13).flex_none().spin(900) : svg4(icon).size(13).flex_none()).when(Boolean(o.label), (e) => e.child(div6().child(o.label)));
+    }).child(o.spin ? svg4(CHROME2("spinner")).size(13).flex_none().spin(900) : svg4(icon).size(13).flex_none()).when(Boolean(o.label), (e) => e.child(div7().child(o.label)));
   }
   head(t) {
     const st = this.status, h = this.current(), to = this.pushTarget();
@@ -2735,12 +2841,12 @@ var GitPanel = class extends View {
     const survey = this.surveys.get(this.folder()), repos = survey?.repos ?? [], many = Boolean(this.root) && repos.length > 1;
     const states = many ? this.states(survey) : {}, strip = many && repos.length <= STRIP_MOST;
     const branch = st.branch ?? (st.oid ? `detached at ${short2(st.oid)}` : this.root ? "no commits yet" : "");
-    const tab = (view, label2) => div6().id(`git-view-${view}`).px(9).h(22).flex().items_center().rounded(6).text_size(11.5).cursor_pointer().when(this.view === view, (e) => e.bg(t.selected).text_color(t.foreground)).when(this.view !== view, (e) => e.text_color(t.muted).hover((s) => s.text_color(t.foreground))).on_click((_e, cx) => {
+    const tab = (view, label2) => div7().id(`git-view-${view}`).px(9).h(22).flex().items_center().rounded(6).text_size(11.5).cursor_pointer().when(this.view === view, (e) => e.bg(t.selected).text_color(t.foreground)).when(this.view !== view, (e) => e.text_color(t.muted).hover((s) => s.text_color(t.foreground))).on_click((_e, cx) => {
       this.setView(view);
       cx.notify();
     }).child(label2);
     const bare = this.bare;
-    return v_flex6().flex_none().when(!bare, (e) => e.border_b(1).border_color(t.border)).child(h_flex6().id("git-head").h(bare ? 32 : 42).px(14).gap(6).items_center().on_mouse_down("right", () => this.menu({ kind: "repo", name })).child((bare ? div6().font_medium() : div6().font_semibold()).child("Git Panel")).child(many ? h_flex6().id("git-repo").flex_shrink(1).min_w(0).h(24).px(6).gap(3).items_center().rounded(6).text_size(11.5).text_color(t.muted).cursor_pointer().tooltip(`${repos.length} repositories here: choose which one to show`).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.menu({ kind: "repos", repos, base: survey.base, states })).child(div6().min_w(0).truncate().child(name)).child(svg4(CHROME2("chevron-down")).size(11).flex_none()) : div6().flex_shrink(1).min_w(0).truncate().text_size(11.5).text_color(t.dim).child(name)).child(div6().flex_1()).when(Boolean(this.root), (e) => e.child(this.button(t, "git-fetch", ICON2("fetch"), "Fetch every remote", (cx) => this.ask({ op: "fetch" }, cx), { spin: this.busy === "fetch" })).child(this.button(
+    return v_flex6().flex_none().when(!bare, (e) => e.border_b(1).border_color(t.border)).child(h_flex6().id("git-head").h(bare ? 32 : 42).px(14).gap(6).items_center().on_mouse_down("right", () => this.menu({ kind: "repo", name })).child((bare ? div7().font_medium() : div7().font_semibold()).child("Git Panel")).child(many ? h_flex6().id("git-repo").flex_shrink(1).min_w(0).h(24).px(6).gap(3).items_center().rounded(6).text_size(11.5).text_color(t.muted).cursor_pointer().tooltip(`${repos.length} repositories here: choose which one to show`).hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.menu({ kind: "repos", repos, base: survey.base, states })).child(div7().min_w(0).truncate().child(name)).child(svg4(CHROME2("chevron-down")).size(11).flex_none()) : div7().flex_shrink(1).min_w(0).truncate().text_size(11.5).text_color(t.dim).child(name)).child(div7().flex_1()).when(Boolean(this.root), (e) => e.child(this.button(t, "git-fetch", ICON2("fetch"), "Fetch every remote", (cx) => this.ask({ op: "fetch" }, cx), { spin: this.busy === "fetch" })).child(this.button(
       t,
       "git-pull",
       ICON2("down"),
@@ -2754,7 +2860,7 @@ var GitPanel = class extends View {
       to ? `Push to ${to.label}` : "No remote to push to",
       (cx) => this.push(cx),
       { off: !to, label: st.ahead ? String(st.ahead) : null, spin: this.busy === "push" }
-    )))).when(strip, (e) => e.child(h_flex6().flex_wrap().px(12).pb(6).gap(4).children(repos.map((r, i) => this.chip(t, r, i, states[r.root]))))).when(Boolean(this.root), (e) => e.child(h_flex6().h(32).px(12).pb(6).gap(8).items_center().child(h_flex6().id("git-branch-picker-button").flex_1().min_w(0).h(24).px(4).gap(5).items_center().rounded(6).text_size(12).text_color(t.muted).tooltip("Switch branch…").cursor_pointer().hover((e2) => e2.bg(t.hover)).on_click(() => this.branches()).child(svg4(CHROME2("git-branch")).size(12).flex_none()).child(div6().min_w(0).truncate().text_color(t.foreground).child(branch)).child(svg4(CHROME2("chevron-down")).size(10).flex_none()).when(Boolean(h?.gone), (x) => x.child(missingUpstreamBadge(t, h)))).child(h_flex6().flex_none().p(2).gap(2).rounded(8).bg(t.raised).child(tab("graph", "Graph")).child(tab("refs", "Refs"))))).when(Boolean(this.state), (e) => e.child(div6().px(14).py(5).text_size(11.5).bg(t.blocked + "22").text_color(t.foreground).child(`${this.state} in progress: finish or abort it in a terminal. Actions wait until then.`))).when(Boolean(note), (e) => e.child(h_flex6().id("git-note").px(14).py(5).gap(8).items_start().text_size(11.5).text_color(note.error ? t.ansi1 : t.muted).child(v_flex6().flex_1().min_w(0).child(note.error ?? note.text ?? "").when(Boolean(note.checkout), (x) => x.child(this.button(
+    )))).when(strip, (e) => e.child(h_flex6().flex_wrap().px(12).pb(6).gap(4).children(repos.map((r, i) => this.chip(t, r, i, states[r.root]))))).when(Boolean(this.root), (e) => e.child(h_flex6().h(32).px(12).pb(6).gap(8).items_center().child(h_flex6().id("git-branch-picker-button").flex_1().min_w(0).h(24).px(4).gap(5).items_center().rounded(6).text_size(12).text_color(t.muted).tooltip("Switch branch…").cursor_pointer().hover((e2) => e2.bg(t.hover)).on_click(() => this.branches()).child(svg4(CHROME2("git-branch")).size(12).flex_none()).child(div7().min_w(0).truncate().text_color(t.foreground).child(branch)).child(svg4(CHROME2("chevron-down")).size(10).flex_none()).when(Boolean(h?.gone), (x) => x.child(missingUpstreamBadge(t, h)))).child(h_flex6().flex_none().p(2).gap(2).rounded(8).bg(t.raised).child(tab("graph", "Graph")).child(tab("refs", "Refs"))))).when(Boolean(this.state), (e) => e.child(div7().px(14).py(5).text_size(11.5).bg(t.blocked + "22").text_color(t.foreground).child(`${this.state} in progress: finish or abort it in a terminal. Actions wait until then.`))).when(Boolean(note), (e) => e.child(h_flex6().id("git-note").px(14).py(5).gap(8).items_start().text_size(11.5).text_color(note.error ? t.ansi1 : t.muted).child(v_flex6().flex_1().min_w(0).child(note.error ?? note.text ?? "").when(Boolean(note.checkout), (x) => x.child(this.button(
       t,
       "git-note-checkout",
       ICON2("open"),
@@ -2782,7 +2888,7 @@ var GitPanel = class extends View {
       "Choose commit-message writer",
       () => this.chooseWriter(),
       { label: "Choose writer…" }
-    )))).when(Boolean(note.error), (x) => x.child(div6().id("git-note-x").flex_none().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => {
+    )))).when(Boolean(note.error), (x) => x.child(div7().id("git-note-x").flex_none().cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => {
       this.note = null;
       cx.notify();
     }).child("✕")))));
@@ -2798,7 +2904,7 @@ var GitPanel = class extends View {
         this.refresh(cx);
       }
       cx.notify();
-    }).child(div6().min_w(0).truncate().child(base(r.root))).when(Boolean(st?.changes), (e) => e.child(div6().flex_none().w(6).h(6).rounded(3).bg(t.blocked))).when(Boolean(st?.ahead), (e) => e.child(div6().flex_none().text_size(10.5).text_color(t.dim).child(`↑${st.ahead}`))).when(Boolean(st?.behind), (e) => e.child(div6().flex_none().text_size(10.5).text_color(t.dim).child(`↓${st.behind}`)));
+    }).child(div7().min_w(0).truncate().child(base(r.root))).when(Boolean(st?.changes), (e) => e.child(div7().flex_none().w(6).h(6).rounded(3).bg(t.blocked))).when(Boolean(st?.ahead), (e) => e.child(div7().flex_none().text_size(10.5).text_color(t.dim).child(`↑${st.ahead}`))).when(Boolean(st?.behind), (e) => e.child(div7().flex_none().text_size(10.5).text_color(t.dim).child(`↓${st.behind}`)));
   }
   // A heading of the Refs view: a line above every one but the first, then what the section
   // is and how many it has. A click folds it, but not while a filter holds every section open.
@@ -2807,7 +2913,7 @@ var GitPanel = class extends View {
     const head = h_flex6().id(`git-sec-${s.name}`).h(ROW3).pl(8).pr(2).gap(6).items_center().rounded(6).text_size(11).text_color(t.muted).when(!filtering, (e) => e.cursor_pointer().hover((x) => x.text_color(t.foreground)).on_click((_e, cx) => {
       this.fold(s.name);
       cx.notify();
-    })).child(svg4(CHROME2(s.open ? "chevron-down" : "chevron-right")).size(11).flex_none().text_color(t.dim)).child(div6().flex_none().font_medium().child(s.label.toUpperCase())).when(Boolean(s.title), (e) => e.child(div6().flex_shrink(1).min_w(0).truncate().text_size(11.5).child(s.title))).child(div6().flex_none().text_color(t.dim).child(count)).child(div6().flex_1());
+    })).child(svg4(CHROME2(s.open ? "chevron-down" : "chevron-right")).size(11).flex_none().text_color(t.dim)).child(div7().flex_none().font_medium().child(s.label.toUpperCase())).when(Boolean(s.title), (e) => e.child(div7().flex_shrink(1).min_w(0).truncate().text_size(11.5).child(s.title))).child(div7().flex_none().text_color(t.dim).child(count)).child(div7().flex_1());
     if (s.kind === "heads" && this.status.oid) {
       head.child(this.button(t, "git-new-branch", CHROME2("plus"), "New branch from the current commit…", () => this.name({ what: "branch", at: this.status.oid, go: true })));
     }
@@ -2826,18 +2932,18 @@ var GitPanel = class extends View {
       if (hovered) this.hot = id;
       else if (this.hot === id) this.hot = null;
       cx.notify();
-    }).child(svg4(o.icon).size(12).flex_none().text_color(o.tint ?? t.dim)).child(div6().flex_shrink(1).min_w(0).truncate().when(Boolean(o.strong), (e) => e.font_medium()).child(o.name)).child(div6().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(o.sub?.(hot) ?? "")).children(o.keep ?? []).children(hot ? o.acts() : o.after ?? []);
+    }).child(svg4(o.icon).size(12).flex_none().text_color(o.tint ?? t.dim)).child(div7().flex_shrink(1).min_w(0).truncate().when(Boolean(o.strong), (e) => e.font_medium()).child(o.name)).child(div7().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(o.sub?.(hot) ?? "")).children(o.keep ?? []).children(hot ? o.acts() : o.after ?? []);
   }
   // A pull request's number, with the state of its checks.
   pr(t, pr) {
     return h_flex6().flex_none().gap(3).items_center().text_size(10.5).text_color(pr.draft ? t.dim : t.muted).when(Boolean(pr.failure), (el) => el.id(`ci-pr-${pr.number}`).cursor_pointer().tooltip(pr.failure.id ? `Show ${this.words.step.toLowerCase()}` : "Open failed check").on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
       cx.stop_propagation();
       this.ask({ op: "failure", run: { ...pr.failure, url: pr.failure.url || pr.url } }, cx);
-    })).child(div6().child(`${this.words.sign}${pr.number}`)).when(Boolean(pr.checks), (e) => e.child(div6().w(6).h(6).rounded(3).bg(checkColor(t, pr.checks))));
+    })).child(div7().child(`${this.words.sign}${pr.number}`)).when(Boolean(pr.checks), (e) => e.child(div7().w(6).h(6).rounded(3).bg(checkColor(t, pr.checks))));
   }
   // The Refs view's filter: it stays above the list, which scrolls under it.
   finder(t) {
-    return h_flex6().flex_none().px(12).pt(this.bare ? 0 : 8).pb(6).child(h_flex6().id("git-find").flex_1().min_w(0).h(28).pl(8).pr(2).gap(6).items_center().rounded(8).border_1().border_color(this.finding ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(svg4(CHROME2("search")).size(13).flex_none().text_color(t.dim)).child(div6().flex_1().min_w(0).child(Input3.new(this.find).w_full().text_size(12).text_color(t.foreground))).when(Boolean(this.query), (e) => e.child(this.button(t, "git-find-clear", CHROME2("x"), "Clear the filter", () => this.filter("")))));
+    return h_flex6().flex_none().px(12).pt(this.bare ? 0 : 8).pb(6).child(h_flex6().id("git-find").flex_1().min_w(0).h(28).pl(8).pr(2).gap(6).items_center().rounded(8).border_1().border_color(this.finding ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(svg4(CHROME2("search")).size(13).flex_none().text_color(t.dim)).child(div7().flex_1().min_w(0).child(Input3.new(this.find).w_full().text_size(12).text_color(t.foreground))).when(Boolean(this.query), (e) => e.child(this.button(t, "git-find-clear", CHROME2("x"), "Clear the filter", () => this.filter("")))));
   }
   // The dialog that names a new branch or tag (naming.js).
   name(n) {
@@ -2851,10 +2957,10 @@ var GitPanel = class extends View {
     );
     const zoom = Number(settings3()?.zoom) || 1, wide = (this.size?.width ?? 0) / zoom;
     const small = (text, color, tip) => {
-      const el = div6().flex_none().text_size(10.5).text_color(color ?? t.dim).child(text);
+      const el = div7().flex_none().text_size(10.5).text_color(color ?? t.dim).child(text);
       return tip ? el.tooltip(tip) : el;
     };
-    const ago2 = (time) => div6().flex_none().min_w(AGO).flex().justify_end().text_size(10.5).text_color(t.dim).child(ago(time));
+    const ago2 = (time) => div7().flex_none().min_w(AGO).flex().justify_end().text_size(10.5).text_color(t.dim).child(ago(time));
     const width = (texts) => texts.reduce((n, m) => n + m.length * 5.6 + 7, 0);
     const sub = (text, name, marks = [], kept = []) => (hot) => {
       const room = wide - 80 - name.length * 6.8 - width(kept) - (hot ? ACTS : AGO + width(marks));
@@ -2957,20 +3063,32 @@ var GitPanel = class extends View {
           }));
         }
       }
-      if (s.more) out.push(div6().id(`git-all-${s.name}`).flex_none().h(24).pl(46).flex().items_center().text_size(11).text_color(t.dim).cursor_pointer().hover((x) => x.text_color(t.foreground)).on_click((_e, cx) => {
+      if (s.more) out.push(div7().id(`git-all-${s.name}`).flex_none().h(24).pl(46).flex().items_center().text_size(11).text_color(t.dim).cursor_pointer().hover((x) => x.text_color(t.foreground)).on_click((_e, cx) => {
         this.all[s.name] = true;
         cx.notify();
       }).child(`Show all ${s.count}`));
     });
-    if (!list.length) out.push(div6().flex_none().px(8).py(10).text_size(12).text_color(t.dim).child(filtering ? `No branch, tag or stash matches “${this.query.trim()}”` : this.loading ? "Reading the repository…" : "No branches yet"));
+    if (!list.length) out.push(div7().flex_none().px(8).py(10).text_size(12).text_color(t.dim).child(filtering ? `No branch, tag or stash matches “${this.query.trim()}”` : this.loading ? "Reading the repository…" : "No branches yet"));
     return v_flex6().id("git-refs-view").flex_1().min_h(0).on_mouse_down("back", (_e, cx) => {
       this.setView("graph");
       cx.notify();
-    }).child(this.finder(t)).child(div6().flex_1().min_h(0).relative().child(v_flex6().id("git-refs").absolute().inset_0().overflow_y_scroll().px(6).pb(6).children(out)).child(Scrollbar2.vertical("git-refs").absolute().inset_0()));
+    }).child(this.finder(t)).child(div7().flex_1().min_h(0).relative().child(v_flex6().id("git-refs").absolute().inset_0().overflow_y_scroll().px(6).pb(6).children(out)).child(Scrollbar2.vertical("git-refs").absolute().inset_0()));
   }
   // One file of a list in the detail: its mark, its name, its folder, and how much changed.
   // `o.act` is a button shown while the pointer is on the row.
+  // A view of its own, so the pointer over it draws it alone: all it shows and what its handlers hold is in `sig`
+  // (the rest, the branch and what is picked, is what render() gives the rows' begin()).
   file(t, id, f, o) {
+    const sig = `${this.hot === id}
+${f.path}
+${f.mark}
+${f.add}
+${f.del}
+${f.untracked}
+${o.act?.tip}`;
+    return this.list ? this.list.row(id, sig, () => this.fileRow(t, id, f, o)) : this.fileRow(t, id, f, o);
+  }
+  fileRow(t, id, f, o) {
     const hot = this.hot === id, dir = parent(f.path);
     return h_flex6().id(id).h(25).flex_none().px(8).gap(7).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
       if (this.settled()) o.click();
@@ -2979,10 +3097,10 @@ var GitPanel = class extends View {
       if (hovered) this.hot = id;
       else if (this.hot === id) this.hot = null;
       cx.notify();
-    }).child(div6().w(10).flex_none().text_size(11).text_color(markColor(t, f.mark)).child(f.mark)).child(div6().flex_none().max_w(190).truncate().child(base(f.path))).child(div6().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(dir)).when(hot && Boolean(o.act), (e) => e.child(this.button(t, `${id}-act`, o.act.icon, o.act.tip, o.act.run))).when(!(hot && o.act) && f.add > 0, (e) => e.child(div6().flex_none().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(!(hot && o.act) && f.del > 0, (e) => e.child(div6().flex_none().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
+    }).child(div7().w(10).flex_none().text_size(11).text_color(markColor(t, f.mark)).child(f.mark)).child(div7().flex_none().max_w(190).truncate().child(base(f.path))).child(div7().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(dir)).when(hot && Boolean(o.act), (e) => e.child(this.button(t, `${id}-act`, o.act.icon, o.act.tip, o.act.run))).when(!(hot && o.act) && f.add > 0, (e) => e.child(div7().flex_none().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(!(hot && o.act) && f.del > 0, (e) => e.child(div7().flex_none().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
   }
   heading(t, label2, after) {
-    return h_flex6().h(24).flex_none().px(8).gap(6).items_center().text_size(11).text_color(t.dim).child(div6().flex_1().child(label2.toUpperCase())).children(after ?? []);
+    return h_flex6().h(24).flex_none().px(8).gap(6).items_center().text_size(11).text_color(t.dim).child(div7().flex_1().child(label2.toUpperCase())).children(after ?? []);
   }
   writerButton(t, total) {
     const who = this.writing?.who ?? writer(this.writer, this.writerTools);
@@ -2994,7 +3112,7 @@ var GitPanel = class extends View {
       cx.stop_propagation();
       this.generate(cx);
       cx.notify();
-    }).on_mouse_down("right", () => this.chooseWriter()).child(this.writing ? svg4(CHROME2("spinner")).size(13).spin(900) : svg4(ICON2("write")).size(13).flex_none()).when(Boolean(who), (e) => e.child(svg4(who.tool === "copilot" ? "icons/copilot.svg" : ICON2(who.tool)).size(11).flex_none().when(who.tool === "claude", (icon) => icon.text_color(CLAUDE)))).child(div6().min_w(0).truncate().child(label2))).child(this.button(t, "git-choose-writer", CHROME2("chevron-down"), "Choose commit-message writer", () => this.chooseWriter()));
+    }).on_mouse_down("right", () => this.chooseWriter()).child(this.writing ? svg4(CHROME2("spinner")).size(13).spin(900) : svg4(ICON2("write")).size(13).flex_none()).when(Boolean(who), (e) => e.child(svg4(who.tool === "copilot" ? "icons/copilot.svg" : ICON2(who.tool)).size(11).flex_none().when(who.tool === "claude", (icon) => icon.text_color(CLAUDE)))).child(div7().min_w(0).truncate().child(label2))).child(this.button(t, "git-choose-writer", CHROME2("chevron-down"), "Choose commit-message writer", () => this.chooseWriter()));
   }
   work(t) {
     const st = this.status, here = { branch: st.branch };
@@ -3008,10 +3126,11 @@ var GitPanel = class extends View {
     const rows2 = [];
     const list = (group, files) => files.slice(0, FILES).map((f, i) => this.file(t, `git-w-${group}-${i}`, { ...f, ...this.stats[group][f.path] ?? {} }, {
       click: () => this.show(f.path, group),
-      menu: () => this.menu({ kind: "file", path: f.path, mark: f.mark, staged: group === "staged", work: true, both: st.staged.some((x) => x.path === f.path) && st.unstaged.some((x) => x.path === f.path) }),
+      // As the lists are now: the row may have been drawn before another one changed.
+      menu: () => this.menu({ kind: "file", path: f.path, mark: f.mark, staged: group === "staged", work: true, both: this.status.staged.some((x) => x.path === f.path) && this.status.unstaged.some((x) => x.path === f.path) }),
       act: f.mark === "!" ? null : group === "staged" ? { icon: CHROME2("minus"), tip: "Unstage", run: (cx) => this.ask({ op: "unstage", paths: [f.path], expect: here }, cx) } : { icon: CHROME2("plus"), tip: "Stage", run: (cx) => this.ask({ op: "stage", paths: [f.path], expect: here }, cx) }
     }));
-    const more = (files) => files.length > FILES ? [div6().px(8).h(22).text_size(11).text_color(t.dim).child(`and ${files.length - FILES} more`)] : [];
+    const more = (files) => files.length > FILES ? [div7().px(8).h(22).text_size(11).text_color(t.dim).child(`and ${files.length - FILES} more`)] : [];
     if (st.staged.length) {
       rows2.push(this.heading(t, `Staged · ${st.staged.length}`, [this.button(t, "git-unstage-all", CHROME2("minus"), "Unstage all", (cx) => this.ask({ op: "unstage", expect: here }, cx))]));
       rows2.push(...list("staged", st.staged), ...more(st.staged));
@@ -3023,8 +3142,8 @@ var GitPanel = class extends View {
       ]));
       rows2.push(...list("unstaged", st.unstaged), ...more(st.unstaged));
     }
-    if (!total) rows2.push(div6().px(8).py(10).text_size(12).text_color(t.dim).child("Committed. Nothing else to commit."));
-    return v_flex6().size_full().min_h(0).child(div6().flex_1().min_h(0).relative().child(v_flex6().id("git-work").absolute().inset_0().overflow_y_scroll().p(6).children(rows2)).child(Scrollbar2.vertical("git-work").absolute().inset_0())).when(Boolean(this.drafts.get(this.draftKey)?.suggestion), (el) => el.child(
+    if (!total) rows2.push(div7().px(8).py(10).text_size(12).text_color(t.dim).child("Committed. Nothing else to commit."));
+    return v_flex6().size_full().min_h(0).child(div7().flex_1().min_h(0).relative().child(v_flex6().id("git-work").absolute().inset_0().overflow_y_scroll().p(6).children(rows2)).child(Scrollbar2.vertical("git-work").absolute().inset_0())).when(Boolean(this.drafts.get(this.draftKey)?.suggestion), (el) => el.child(
       h_flex6().px(10).pt(4).child(this.button(
         t,
         "git-use-generated",
@@ -3039,10 +3158,10 @@ var GitPanel = class extends View {
         cx.stop_propagation();
         cx.notify();
       }
-    }).child(div6().flex_1().min_w(0).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground))))).child(h_flex6().flex_none().px(10).py(8).gap(6).items_center().justify_between().child(this.writerButton(t, total)).child(offering ? h_flex6().id("git-offer-push").h(32).px(12).gap(5).flex_none().items_center().rounded(8).bg(pushable ? t.solid : t.raised).text_color(pushable ? t.solid_foreground : t.dim).text_size(12).tooltip(`Push to ${to.label}`).when(pushable, (e) => e.cursor_pointer()).on_click((_e, cx) => {
+    }).child(div7().flex_1().min_w(0).child(Textarea.new(this.input).w_full().text_size(12).text_color(t.foreground))))).child(h_flex6().flex_none().px(10).py(8).gap(6).items_center().justify_between().child(this.writerButton(t, total)).child(offering ? h_flex6().id("git-offer-push").h(32).px(12).gap(5).flex_none().items_center().rounded(8).bg(pushable ? t.solid : t.raised).text_color(pushable ? t.solid_foreground : t.dim).text_size(12).tooltip(`Push to ${to.label}`).when(pushable, (e) => e.cursor_pointer()).on_click((_e, cx) => {
       if (pushable) this.push(cx);
       cx.notify();
-    }).child(this.busy === "push" ? "Pushing…" : st.ahead ? `Push ↑${st.ahead}` : "Push") : div6().id("git-commit").h(32).px(12).flex().flex_none().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).tooltip("Commit (Cmd+Enter in the message)").when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => {
+    }).child(this.busy === "push" ? "Pushing…" : st.ahead ? `Push ↑${st.ahead}` : "Push") : div7().id("git-commit").h(32).px(12).flex().flex_none().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).tooltip("Commit (Cmd+Enter in the message)").when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => {
       this.commit(cx);
       cx.notify();
     }).child(this.busy === "commit" ? "Committing…" : commitLabel)));
@@ -3055,33 +3174,33 @@ var GitPanel = class extends View {
       click: () => this.show(f.path, f.untracked ? "untracked" : null),
       menu: () => this.menu({ kind: "file", path: f.path, mark: f.mark, staged: false, work: false })
     }));
-    if (files.length > FILES) rows2.push(div6().px(8).h(22).text_size(11).text_color(t.dim).child(`and ${files.length - FILES} more`));
+    if (files.length > FILES) rows2.push(div7().px(8).h(22).text_size(11).text_color(t.dim).child(`and ${files.length - FILES} more`));
     const add = files.reduce((n, f) => n + (f.add || 0), 0), del = files.reduce((n, f) => n + (f.del || 0), 0);
-    return div6().size_full().relative().child(v_flex6().id("git-changed").absolute().inset_0().overflow_y_scroll().p(6).child(top(d)).child(this.heading(
+    return div7().size_full().relative().child(v_flex6().id("git-changed").absolute().inset_0().overflow_y_scroll().p(6).child(top(d)).child(this.heading(
       t,
       d?.loading || !d ? "Reading…" : d.error ? "Could not be read" : `${files.length} file${files.length === 1 ? "" : "s"}`,
-      [div6().text_color(t.ansi2).child(add ? `+${add}` : ""), div6().text_color(t.ansi1).child(del ? `−${del}` : "")]
+      [div7().text_color(t.ansi2).child(add ? `+${add}` : ""), div7().text_color(t.ansi1).child(del ? `−${del}` : "")]
     )).children(rows2)).child(Scrollbar2.vertical("git-changed").absolute().inset_0());
   }
   detail(t) {
     const s = this.sel;
-    if (!s) return div6().p(14).text_size(12).text_color(t.dim).child(this.root ? "Select a commit to see what it changed" : "");
+    if (!s) return div7().p(14).text_size(12).text_color(t.dim).child(this.root ? "Select a commit to see what it changed" : "");
     if (s.kind === "work") return this.work(t);
     if (s.kind === "stash") {
       const stash = this.stashes.find((x) => x.sha === s.sha);
-      if (!stash) return div6();
+      if (!stash) return div7();
       const same = { refs: [[stash.ref, stash.sha]] };
       const put = this.view === "refs";
-      return this.changed(t, s.sha, () => v_flex6().px(8).pt(4).pb(6).gap(6).child(h_flex6().gap(6).items_start().child(div6().flex_1().min_w(0).text_color(t.foreground).child(stash.subject || stash.ref)).when(put, (e) => e.child(this.button(t, "git-stash-close", CHROME2("x"), "Close", () => this.unpick())))).child(h_flex6().gap(4).items_center().text_size(11).text_color(t.dim).child(div6().flex_1().child(`${stash.ref} · ${when(stash.time)}`)).child(this.button(t, "git-stash-apply", ICON2("down"), "Apply, and keep the stash", (cx) => this.ask({ op: "stash-apply", ref: stash.ref, expect: same }, cx), { label: "Apply" })).child(this.button(t, "git-stash-pop", ICON2("down"), "Apply, and drop the stash", (cx) => this.ask({ op: "stash-pop", ref: stash.ref, expect: same }, cx), { label: "Pop" }))));
+      return this.changed(t, s.sha, () => v_flex6().px(8).pt(4).pb(6).gap(6).child(h_flex6().gap(6).items_start().child(div7().flex_1().min_w(0).text_color(t.foreground).child(stash.subject || stash.ref)).when(put, (e) => e.child(this.button(t, "git-stash-close", CHROME2("x"), "Close", () => this.unpick())))).child(h_flex6().gap(4).items_center().text_size(11).text_color(t.dim).child(div7().flex_1().child(`${stash.ref} · ${when(stash.time)}`)).child(this.button(t, "git-stash-apply", ICON2("down"), "Apply, and keep the stash", (cx) => this.ask({ op: "stash-apply", ref: stash.ref, expect: same }, cx), { label: "Apply" })).child(this.button(t, "git-stash-pop", ICON2("down"), "Apply, and drop the stash", (cx) => this.ask({ op: "stash-pop", ref: stash.ref, expect: same }, cx), { label: "Pop" }))));
     }
     const pair = this.pair();
     if (pair) return this.changed(t, `${pair.from.sha}..${pair.to.sha}`, (d) => this.compared(t, pair, d));
     const c = this.commits[this.index.get(s.sha)];
-    if (!c) return div6();
+    if (!c) return div7();
     const runInfo = this.hub?.runs?.[c.sha];
     return this.changed(t, c.sha, (d) => {
       const body = (d?.body ?? c.subject).split("\n"), rest = unwrap(body.slice(1).join("\n").trim());
-      return v_flex6().px(8).pt(4).pb(6).gap(5).child(div6().text_color(t.foreground).font_medium().child(body[0] || c.subject)).when(Boolean(rest), (e) => e.child(div6().text_size(12).text_color(t.muted).child(rest.length > 1200 ? `${rest.slice(0, 1200)}…` : rest))).child(h_flex6().gap(6).items_center().text_size(11).text_color(t.dim).child(div6().flex_1().min_w(0).truncate().child(`${c.author} · ${when(c.time)}`)).when(Boolean(runInfo), (e) => e.child(h_flex6().id("git-run").flex_none().gap(4).items_center().cursor_pointer().hover((x) => x.text_color(t.foreground)).tooltip(`${runInfo?.name} · ${runInfo?.state === "fail" ? `Show ${this.words.step.toLowerCase()}` : `Open ${this.words.run.toLowerCase()}`}`).on_click((_e, cx) => this.ask(runInfo.state === "fail" ? { op: "failure", run: runInfo } : { op: "url", url: runInfo.url }, cx)).child(div6().w(6).h(6).rounded(3).bg(checkColor(t, runInfo?.state))).child(div6().child(runInfo?.state === "fail" ? "failed" : ["running", "waiting"].includes(runInfo?.state) ? runInfo.state : "passed")))).child(h_flex6().id("git-sha").flex_none().gap(3).items_center().cursor_pointer().hover((x) => x.text_color(t.foreground)).tooltip("Copy the commit ID").on_click((_e, cx) => this.ask({ op: "copy", text: c.sha }, cx)).child(div6().font_family(settings3().font_family ?? "JetBrains Mono").child(short2(c.sha))).child(svg4(ICON2("copy")).size(10))));
+      return v_flex6().px(8).pt(4).pb(6).gap(5).child(div7().text_color(t.foreground).font_medium().child(body[0] || c.subject)).when(Boolean(rest), (e) => e.child(div7().text_size(12).text_color(t.muted).child(rest.length > 1200 ? `${rest.slice(0, 1200)}…` : rest))).child(h_flex6().gap(6).items_center().text_size(11).text_color(t.dim).child(div7().flex_1().min_w(0).truncate().child(`${c.author} · ${when(c.time)}`)).when(Boolean(runInfo), (e) => e.child(h_flex6().id("git-run").flex_none().gap(4).items_center().cursor_pointer().hover((x) => x.text_color(t.foreground)).tooltip(`${runInfo?.name} · ${runInfo?.state === "fail" ? `Show ${this.words.step.toLowerCase()}` : `Open ${this.words.run.toLowerCase()}`}`).on_click((_e, cx) => this.ask(runInfo.state === "fail" ? { op: "failure", run: runInfo } : { op: "url", url: runInfo.url }, cx)).child(div7().w(6).h(6).rounded(3).bg(checkColor(t, runInfo?.state))).child(div7().child(runInfo?.state === "fail" ? "failed" : ["running", "waiting"].includes(runInfo?.state) ? runInfo.state : "passed")))).child(h_flex6().id("git-sha").flex_none().gap(3).items_center().cursor_pointer().hover((x) => x.text_color(t.foreground)).tooltip("Copy the commit ID").on_click((_e, cx) => this.ask({ op: "copy", text: c.sha }, cx)).child(div7().font_family(settings3().font_family ?? "JetBrains Mono").child(short2(c.sha))).child(svg4(ICON2("copy")).size(10))));
     });
   }
   // Above the files two commits differ by: the two of them, the older one first. A click on
@@ -3091,8 +3210,8 @@ var GitPanel = class extends View {
     const end = (label2, c) => h_flex6().id(`git-end-${label2}`).h(20).mx(-4).px(4).gap(6).items_center().rounded(5).text_size(11.5).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip("Show in the graph").on_click((_e, cx) => {
       this.reveal(c.sha);
       cx.notify();
-    }).child(div6().flex_none().w(28).text_size(10).text_color(t.accent).child(label2)).child(div6().flex_none().text_size(11).text_color(t.dim).font_family(mono).child(short2(c.sha))).child(div6().flex_1().min_w(0).truncate().text_color(t.muted).child(c.subject)).child(div6().flex_none().text_size(10.5).text_color(t.dim).child(ago(c.time)));
-    return v_flex6().px(8).pt(4).pb(6).gap(5).child(div6().text_color(t.foreground).font_medium().child("Changes between two commits")).child(v_flex6().gap(1).child(end("from", pair.from)).child(end("to", pair.to))).when(Boolean(d?.apart), (e) => e.child(div6().text_size(11).text_color(t.muted).child("Separate lines of history: what only the first commit has shows as removed.")));
+    }).child(div7().flex_none().w(28).text_size(10).text_color(t.accent).child(label2)).child(div7().flex_none().text_size(11).text_color(t.dim).font_family(mono).child(short2(c.sha))).child(div7().flex_1().min_w(0).truncate().text_color(t.muted).child(c.subject)).child(div7().flex_none().text_size(10.5).text_color(t.dim).child(ago(c.time)));
+    return v_flex6().px(8).pt(4).pb(6).gap(5).child(div7().text_color(t.foreground).font_medium().child("Changes between two commits")).child(v_flex6().gap(1).child(end("from", pair.from)).child(end("to", pair.to))).when(Boolean(d?.apart), (e) => e.child(div7().text_size(11).text_color(t.muted).child("Separate lines of history: what only the first commit has shows as removed.")));
   }
   // The lower half's height, from `split`: before it was ever dragged, 42% of the panel
   // between 170 and 460 px, as it always was.
@@ -3103,7 +3222,7 @@ var GitPanel = class extends View {
   // The line between the graph and the lower half: dragged, it moves; a double-click puts it
   // back where it was at first. It reaches 3 px above the line, over the graph's last row.
   splitter(t, lower) {
-    return div6().id("git-split").absolute().left(0).right(0).top(-4).h(7).cursor_row_resize().on_mouse_down("left", (e, cx) => {
+    return div7().id("git-split").absolute().left(0).right(0).top(-4).h(7).cursor_row_resize().on_mouse_down("left", (e, cx) => {
       cx.stop_propagation();
       if (e.click_count > 1) {
         this.split = null;
@@ -3158,6 +3277,17 @@ var GitPanel = class extends View {
       }
     });
     const t = theme6();
+    const pair = this.pair();
+    this.list?.begin(`${this.root}
+${this.on}
+${this.status?.branch}
+${this.status?.oid}
+${this.view}
+${this.sel?.kind}
+${this.sel?.sha}
+${pair?.from.sha}
+${pair?.to.sha}
+${Object.values(t).join()}`);
     const zoom = Number(settings3()?.zoom) || 1, tall2 = (this.size?.height ?? 700) / zoom;
     const lower = this.lower(tall2);
     const p = props6(), bare = this.bare = p?.bare === true || !p?.overlay && !this.pin && inSheet();
@@ -3180,8 +3310,9 @@ var GitPanel = class extends View {
         cx2.notify();
       }
     }).when(Boolean(this.dragging), (e) => e.on_window_mouse_move((m, cx2) => this.drag(m, zoom, tall2, cx2)).on_window_mouse_up("left", (_m, cx2) => this.drop(cx2))).child(this.head(t));
-    if (!this.root) el.child(div6().p(14).text_color(t.dim).child(this.error ?? (this.loading ? "Reading the repository…" : "No folder")));
-    else el.child(this.view === "refs" ? this.refs(t) : this.graph(t)).when(this.view !== "refs" || this.sel?.kind === "stash", (e) => e.child(div6().flex_none().relative().h(lower).border_t(1).border_color(this.dragging ? t.accent : t.border).child(this.detail(t)).child(this.splitter(t, lower))));
+    if (!this.root) el.child(div7().p(14).text_color(t.dim).child(this.error ?? (this.loading ? "Reading the repository…" : "No folder")));
+    else el.child(this.view === "refs" ? this.refs(t) : this.graph(t)).when(this.view !== "refs" || this.sel?.kind === "stash", (e) => e.child(div7().flex_none().relative().h(lower).border_t(1).border_color(this.dragging ? t.accent : t.border).child(this.detail(t)).child(this.splitter(t, lower))));
+    this.list?.end();
     const tasks = this.tasks;
     this.tasks = [];
     for (const body of tasks) this.after(cx, body);

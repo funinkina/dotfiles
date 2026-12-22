@@ -82,8 +82,8 @@ check `cmd-` there before stowing.
 
 **`mods/my-tabs`** is the tab bar (closing a Claude tab leaves a new terminal in its place, with the session among the sidebar's past ones; so does closing a space's last tab, where Herdr would close the space), the count on the Dock icon of the agents waiting for you, `cmd-j` (to the
 one that needs you most; again for the next) and `cmd-shift-j` (back to the agent before), plus "Subagents" and "Shells" buttons, top right, with a count while any
-run. **`mods/subagents`** is the panel each opens (`"part": "shells"` in `repos.json` is the second). Subagents, for the Claude session in the focused
-terminal: its subagents (the 50 latest), each with its model, and the live agents it started with `hc run`, with
+run (asked for when the session starts or stops working, and while any run). **`mods/subagents`** is the panel each opens (`"part": "shells"` in `repos.json` is the second). Subagents, for the Claude session in the focused
+terminal: its subagents (the 50 latest), each with its model (the sidebar nests the running ones, and those ended in the last 10 minutes, under their session; a click opens one here), and the live agents it started with `hc run`, with
 the selected one's steps as live text. One that writes nothing for 30 minutes is taken
 for dead and listed as stopped. Only a non-Claude `hc` agent opens as a terminal instead. `scan.sh` (needs `jq`) reads the
 subagents from Claude's own undocumented files in `~/.claude`; if a Claude update empties
@@ -94,13 +94,19 @@ Claude keeps the output in `/tmp`, so a restart can clear it. Commands that Clau
 
 **`mods/space-agents`** replaces the sidebar's separate Spaces and Agents lists with one:
 each space with its agents indented under it, an agent's helpers under that, then its other terminals.
-Under a Claude session's title is what it is doing, asks or said last (`subagents/scan.sh about`). A space
+Under a Claude session's title is what it is doing, asks or said last (`subagents/scan.sh about`), read when
+the session changes state or `statusline.sh` saves its context, not on a timer. A space
 folds by its arrow, its + (under the pointer) makes a tab in it, and the bin closes a terminal (asking first unless
 it is only a shell). It also draws the row above, with the name and the buttons. `LOGOS` in
 `main.js` gives a space a logo instead of its letter, by name. Below them, dimmed, are the past Claude sessions of the space's folder (a click runs `claude --resume`): those in a
 folder with no space of its own go to the nearest one above, and the home folder shows only its
 own. The + asks for a folder, and goes to its space if it has one (`⌘N` is still Herdr's own: a new
-space in the folder you are in). `past.sh` (needs `jq`) reads them from Claude's undocumented files in `~/.claude`.
+space in the folder you are in). `past.py` (needs `python3`) reads them from Claude's undocumented files in `~/.claude`,
+and keeps what it read of each in `~/.cache/claude-past.json`. A session whose tab you close is listed at once, before those files say so.
+Each space and each row is a view of its own, so the pointer over a row draws that row again, and a change in one space draws that space.
+The Subagents and Shells lists draw only the rows in view.
+In Files each row is a view too, and a folder is gone through again only when something in it changed; in the git panel each changed file is one
+(`src/rows.js` in both), so the pointer over a file draws that row and not the panel.
 
 **`mods/claude-usage`** sits at the bottom of the sidebar: the 5-hour, weekly and Fable limits, with a
 line on each bar for how much of the window has passed, and when it resets. `statusline.sh` in
@@ -109,7 +115,8 @@ Claude session on this machine replies. Fable's comes from Claude's own cache in
 `~/.claude.json`, which it refreshes less often.
 
 **`mods/pane-header`** is the pane header without its hover buttons, plus, for a Claude session, its context and how long the
-prompt cache stays warm. `statusline.sh` saves them per session to `~/.cache/claude-context`; inside
+prompt cache stays warm. `statusline.sh` saves them per session to `~/.cache/claude-context`, the sidebar reads them
+as they are saved, and the header shows what it read (so it needs `space-agents`); inside
 Herdr it prints only the model, PR, agent and a folder other than the one it started in, as the rest is in this header and the sidebar. The sidebar shows a
 session's context too once it is 60% full.
 

@@ -33,7 +33,7 @@ const herdr = `
   export const setAgentOrder = (order) => { globalThis.order = order; };
   const s = () => globalThis.data.spaces, a = () => globalThis.data.agents, k = () => globalThis.data.terminals, z = () => [], p = () => globalThis.data.panes ?? [];
   export { s as spaces, a as agents, k as terminals, z as machines, p as panes, z as keys };
-  export const home = () => "/home/me", appHome = none, exec = none, focused = none, hc = none, openOverlay = (o) => globalThis.ran.push(["overlay", o.props]), notify = (n) => { throw new Error(n.body); }, pickFolder = async () => globalThis.picked, run = (...a) => globalThis.ran.push(a), setShared = none, watchFolder = none;`;
+  export const home = () => "/home/me", appHome = none, exec = none, readTextFile = none, focused = none, hc = none, openOverlay = (o) => globalThis.ran.push(["overlay", o.props]), notify = (n) => { throw new Error(n.body); }, pickFolder = async () => globalThis.picked, run = (...a) => globalThis.ran.push(a), setShared = none, watchFolder = none;`;
 const stubs = {
   "gpui-kit": "export class View {} export const div = () => globalThis.el(), svg = div, image = div;",
   "gpui-base": "export const h_flex = () => globalThis.el(), v_flex = h_flex; export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };",
@@ -59,7 +59,7 @@ const again = () => {
   const walk = ({ id, on, kids, click }) => {
     if (click) clicks[id] = click;
     if (id?.startsWith("context-")) contexts.push(id);
-    if (/^(space-(?!agents|fold|tab)|agent-t|helper-t|shell-|past-)/.test(id)) rows.push(id + (on ? "*" : ""));
+    if (/^(space-(?!agents|fold|tab)|agent-t|helper-t|sub-t|shell-|past-)/.test(id)) rows.push(id + (on ? "*" : ""));
     for (const kid of kids) if (kid?.node) walk(kid.node);
   };
   walk(view.render().node);
@@ -69,6 +69,13 @@ const again = () => {
 // Pinned first inside its own space, helpers under their agent only, and one highlight.
 assert.deepEqual(draw(), ["space-a", "agent-t2*", "agent-t1", "helper-t1-t4", "space-b", "agent-t3", "space-empty"]);
 assert.deepEqual(globalThis.order, ["t2", "t1", "t3"]);
+// Claude's own subagents under its row, before its helpers: running ones, and those ended in the last 10 minutes.
+view.agents.about = { t1: { subs: [{ file: "f1", title: "Review", state: "running", model: "claude-haiku-5-5", updated: Date.now() },
+  { file: "f2", title: "Old", state: "done", updated: Date.now() - 700e3 }, { file: "f3", title: "Scan", state: "done", updated: Date.now() - 60e3 }] } };
+assert.deepEqual(again(), ["space-a", "agent-t2*", "agent-t1", "sub-t1-f1", "sub-t1-f3", "helper-t1-t4", "space-b", "agent-t3", "space-empty"]);
+globalThis.ran = []; globalThis.data.shared = {};
+clicks["sub-t1-f1"]();
+assert.deepEqual(globalThis.ran.map(([name]) => name), ["pane.focus", "my-tabs.panel-subagents"]);
 // Only a session with little context left says so.
 view.agents.about = { t1: { full: 59 }, t2: { full: 60 }, t3: { full: 90 } };
 again();
@@ -120,6 +127,51 @@ assert.deepEqual(globalThis.ran.map(([name, args]) => [name, args?.command ?? ar
   ["overlay", { name: "pane.close", args: { pane: "p-t8" } }], ["tab.new", { space: "b", folder: "/b/x" }]]);
 globalThis.data.panes = [];
 
+// A Claude session that goes is a past one at once, before its files say so.
+view = new SpaceAgents(); view.init(null, {});
+const claude = { ...agent("t9", "a"), app: "claude-code" };
+view.agents.about = { t9: { id: "s9", cwd: "/a" } };
+view.agents.note([claude], []); assert.deepEqual(view.agents.gone, []);
+view.agents.note([], []);
+assert.deepEqual(view.agents.gone.map((s) => [s.id, s.cwd, s.title, s.running]), [["s9", "/a", "title t9", false]]);
+view.past.closed = view.agents.gone; view.past.list = [{ id: "s1", cwd: "/a", title: "older", at: 1 }];
+assert.deepEqual(view.past.bySpace({}).get("a").map((s) => s.id), ["s9", "s1"]);
+view.past.list.unshift({ ...view.agents.gone[0] }); // the files caught up: listed once
+assert.deepEqual(view.past.bySpace({}).get("a").map((s) => s.id), ["s9", "s1"]);
+
+// Each space is a view of its own, drawn again only when something it shows changed: a change in one space leaves the others' views.
+{
+  const before = JSON.stringify(globalThis.data);
+  globalThis.data.agents = [agent("t1", "a"), agent("t3", "b")];
+  globalThis.data.terminals = [{ address: "t4", parent: "t1", state: "live", name: "helper", status: "working" }];
+  globalThis.data.spaces[0].tabs = [tab("t1"), tab("sh", 2)]; globalThis.data.spaces[1].tabs = [tab("t3")];
+  globalThis.data.panes = [pane("t1", "t1", "Claude Code", false), pane("t6", "sh", "fish", true), pane("t3", "t3", "Claude Code", false)];
+  view = new SpaceAgents(); view.init(null, {}); view.wake = () => {};
+  for (const part of [view.spaces, view.agents, view.past]) part.lazy = (key, sig, build) => view.row(key, sig, build); // as outside a check
+  view.past.list = [{ id: "s1", cwd: "/a", title: "one", at: 1 }]; view.past.stamp = "1";
+  const settle = () => { view.render(); for (const [key, row] of view.rows) Object.assign(row, { view: { node: { id: key, kids: [] } }, sig: row.next }); };
+  // Which spaces are drawn again after `change`.
+  const drawn = (change) => { settle(); change(); view.render(); return [...view.rows].filter(([key, row]) => key.startsWith("group-") && row.sig !== row.next).map(([key]) => key.slice(6)).join(); };
+  assert.equal(drawn(() => {}), "");
+  assert.equal(drawn(() => { globalThis.data.agents[0].status = "working"; }), "a");
+  assert.equal(drawn(() => { globalThis.data.agents[1].title = "other"; globalThis.data.panes[2].title = "other"; }), "b");
+  assert.equal(drawn(() => { globalThis.data.agents[0].focused = true; }), "a");
+  assert.equal(drawn(() => { globalThis.data.terminals[0].status = "done"; }), "a"); // an agent's helper
+  assert.equal(drawn(() => { globalThis.data.panes[1].title = "vim"; globalThis.data.panes[1].name = "vim"; }), "a"); // a shell
+  assert.equal(drawn(() => { view.agents.about.t3 = { text: "Reading", full: 70 }; }), "b");
+  assert.equal(drawn(() => { view.agents.hovered = "t3"; }), "b");
+  assert.equal(drawn(() => { view.past.list = [{ id: "s2", cwd: "/b", title: "two", at: 2 }]; view.past.stamp = "2"; }), "a,b,empty"); // the past sessions were read again
+  assert.equal(drawn(() => { view.past.open.add("b"); }), "b");
+  assert.equal(drawn(() => { view.spaces.toggle("a"); }), "a");
+  assert.equal(drawn(() => { globalThis.data.spaces[1].name = "renamed"; }), "b");
+  globalThis.data = JSON.parse(before);
+}
+
+// What is asked of a terminal whose agent has gone is dropped, not read: nothing of it comes back.
+view = new SpaceAgents(); view.init(null, {});
+view.agents.stale.add("t4"); view.agents.read({ spawn() { throw new Error("read a departed agent"); } });
+assert.deepEqual([Object.keys(view.agents.about), [...view.agents.stale]], [[], []]);
+
 // The row above the list.
 globalThis.data.props = { part: "top" };
 view = new SpaceAgents(); view.init(null, {}); clicks = {}; again();
@@ -147,7 +199,7 @@ assert.deepEqual(await plus("/w/api/"), [["space.select", { id: "api" }]]);
 assert.deepEqual(await plus("/w/new"), [["space.new", { folder: "/w/new", machine: "" }]]);
 assert.deepEqual(await plus(null), []);
 
-// past.sh, on made-up files.
+// past.py, on made-up files.
 const top = realpathSync(mkdtempSync(join(tmpdir(), "past-")));
 try {
   const file = (id, ...lines) => writeFileSync(join(top, "projects/p", `${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
@@ -158,14 +210,18 @@ try {
   file("named", said(), { type: "custom-title", customTitle: "mine" }, ai("theirs"));
   file("far", said(), ai("early"), { type: "x", blob: "y".repeat(500000) });
   file("script", said()); file("gone", said("/no/such/folder"), ai("gone")); file("open", said(), ai("open")); file("back", said(), ai("back"));
-  for (const [pid, sessionId, kind] of [[process.pid, "open", "interactive"], [process.ppid, "back", "bg"], [99999999, "plain", "interactive"]])
+  for (const [pid, sessionId, kind] of [[process.pid, "open", undefined], [process.ppid, "back", "bg"], [99999999, "plain", "interactive"]])
     writeFileSync(join(top, `sessions/${pid}.json`), JSON.stringify({ sessionId, kind }));
-  const scan = (stamp = "") => execFileSync("sh", [join(import.meta.dirname, "past.sh"), stamp], { env: { ...process.env, CLAUDE_CONFIG_DIR: top } }).toString().trim().split("\n");
+  const scan = (stamp = "") => execFileSync("python3", [join(import.meta.dirname, "past.py"), stamp], { env: { ...process.env, CLAUDE_CONFIG_DIR: top, XDG_CACHE_HOME: join(top, "cache") } }).toString().trim().split("\n");
+  // "open" runs in a terminal (here with no kind at all, as older Claudes wrote it): not a past one. "back" runs in the background.
   const [stamp, ...lines] = scan();
   assert.deepEqual(lines.map((l) => JSON.parse(l)).map((s) => [s.id, s.title, s.running]).sort(), [["back", "back", true], ["far", "early", false], ["named", "mine", false], ["plain", 'new "one"', false]]);
   assert.deepEqual(JSON.parse(lines[0]), { ...JSON.parse(lines[0]), cwd: top, at: Date.UTC(2026, 11, 20, 10) / 1000 });
   assert.deepEqual(scan(stamp), [""]);
   file("plain", said(), ai("again")); file("open", said(), said(), ai("open"));
-  assert.notEqual(scan(stamp)[0], stamp);
+  const [next, ...changed] = scan(stamp);
+  assert.notEqual(next, stamp);
+  // What it kept of the files that didn't change is used again.
+  assert.deepEqual(changed.map((l) => JSON.parse(l)).map((s) => [s.id, s.title]).sort(), [["back", "back"], ["far", "early"], ["named", "mine"], ["plain", "again"]]);
 } finally { rmSync(top, { recursive: true, force: true }); }
 console.log("ok");

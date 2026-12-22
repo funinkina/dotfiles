@@ -15,6 +15,7 @@
 //
 // The panel reads only while it is on screen (shows()), and writes only what ops.js lists.
 
+import { Rows } from "./rows.js";
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props, openOverlay, nextCommand, run, shared, layout, checking, window as app } from "herdr";
@@ -213,6 +214,7 @@ export default class GitPanel extends View {
     this.reset();
     if (typeof p?.hot === "string") this.hot = p.hot;
     if (checking()) return;
+    this.list = new Rows(cx);
     this.checkWriters(cx);
     cx.timer.every(TICK, (cx) => this.tick(cx));
     cx.spawn(async (cx) => {
@@ -1109,15 +1111,19 @@ export default class GitPanel extends View {
     return el;
   }
 
+  // How wide a row of the graph is: asked once for the rows in view, not by each.
+  wide() {
+    const zoom = Number(settings()?.zoom) || 1;
+    return this.scroll?.viewport_size?.().width || (this.size?.width ?? 0) / zoom;
+  }
+
   // `end`: "from" or "to" on the two rows of a comparison.
-  graphRow(c, row, pills, t, end) {
+  graphRow(c, row, pills, t, end, wide = this.wide()) {
     const work = c.sha === WORK;
     const selected = work ? this.sel?.kind === "work" : this.sel?.kind === "commit" && (this.sel.sha === c.sha || this.sel.other === c.sha);
     const runState = this.hub?.runs?.[c.sha]?.state;
     // The virtual list can size rows from their content. Pin them to its viewport so the
     // subject and ref labels can shrink around the lanes and trailing marks.
-    const zoom = Number(settings()?.zoom) || 1;
-    const wide = this.scroll?.viewport_size?.().width || (this.size?.width ?? 0) / zoom;
     const el = h_flex().w(wide > 0 ? wide : "auto").max_w_full().min_w(0).overflow_hidden().h(ROW).flex_none().pr(10).gap(6).items_center().cursor_pointer()
       .when(selected, (e) => e.bg(t.selected)).when(!selected, (e) => e.hover((s) => s.bg(t.hover)))
       .child(this.cell(row, c, t, c.sha === this.status.oid));
@@ -1155,10 +1161,10 @@ export default class GitPanel extends View {
         // comes here first (a row stops nothing). Kept for the click that follows it.
         .on_mouse_down("left", (e) => { this.adding = this.adds(e.modifiers); })
         .child(v_virtual_list("git-panel", n, ROW, (i) => commits[i].sha, (range) => {
-          const out = [];
+          const out = [], wide = this.wide();
           for (let i = range.start; i < Math.min(n, range.end); i++) {
             const c = commits[i];
-            out.push(this.graphRow(c, rows[i], pills.get(c.sha) ?? [], t, end(c.sha)));
+            out.push(this.graphRow(c, rows[i], pills.get(c.sha) ?? [], t, end(c.sha), wide));
           }
           return out;
         }).track_scroll(this.scroll).size_full()
@@ -1433,7 +1439,14 @@ export default class GitPanel extends View {
 
   // One file of a list in the detail: its mark, its name, its folder, and how much changed.
   // `o.act` is a button shown while the pointer is on the row.
+  // A view of its own, so the pointer over it draws it alone: all it shows and what its handlers hold is in `sig`
+  // (the rest, the branch and what is picked, is what render() gives the rows' begin()).
   file(t, id, f, o) {
+    const sig = `${this.hot === id}\n${f.path}\n${f.mark}\n${f.add}\n${f.del}\n${f.untracked}\n${o.act?.tip}`;
+    return this.list ? this.list.row(id, sig, () => this.fileRow(t, id, f, o)) : this.fileRow(t, id, f, o);
+  }
+
+  fileRow(t, id, f, o) {
     const hot = this.hot === id, dir = parent(f.path);
     return h_flex().id(id).h(25).flex_none().px(8).gap(7).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { if (this.settled()) o.click(); cx.notify(); })
@@ -1484,7 +1497,8 @@ export default class GitPanel extends View {
     const rows = [];
     const list = (group, files) => files.slice(0, FILES).map((f, i) => this.file(t, `git-w-${group}-${i}`, { ...f, ...(this.stats[group][f.path] ?? {}) }, {
       click: () => this.show(f.path, group),
-      menu: () => this.menu({ kind: "file", path: f.path, mark: f.mark, staged: group === "staged", work: true, both: st.staged.some((x) => x.path === f.path) && st.unstaged.some((x) => x.path === f.path) }),
+      // As the lists are now: the row may have been drawn before another one changed.
+      menu: () => this.menu({ kind: "file", path: f.path, mark: f.mark, staged: group === "staged", work: true, both: this.status.staged.some((x) => x.path === f.path) && this.status.unstaged.some((x) => x.path === f.path) }),
       act: f.mark === "!" ? null : group === "staged"
         ? { icon: CHROME("minus"), tip: "Unstage", run: (cx) => this.ask({ op: "unstage", paths: [f.path], expect: here }, cx) }
         : { icon: CHROME("plus"), tip: "Stage", run: (cx) => this.ask({ op: "stage", paths: [f.path], expect: here }, cx) },
@@ -1664,6 +1678,9 @@ export default class GitPanel extends View {
       if (r) { await this.act(r, cx); cx.notify(); }
     });
     const t = theme();
+    const pair = this.pair();
+    // What every file row is drawn from, or acts on: when it changes, all are drawn again.
+    this.list?.begin(`${this.root}\n${this.on}\n${this.status?.branch}\n${this.status?.oid}\n${this.view}\n${this.sel?.kind}\n${this.sel?.sha}\n${pair?.from.sha}\n${pair?.to.sha}\n${Object.values(t).join()}`);
     // The size comes in the window's pixels: at a zoom, more of them than the panel's own.
     const zoom = Number(settings()?.zoom) || 1, tall = (this.size?.height ?? 700) / zoom;
     const lower = this.lower(tall);
@@ -1696,6 +1713,7 @@ export default class GitPanel extends View {
         .child(div().flex_none().relative().h(lower).border_t(1).border_color(this.dragging ? t.accent : t.border)
           .child(this.detail(t))
           .child(this.splitter(t, lower))));
+    this.list?.end();
     const tasks = this.tasks;
     this.tasks = [];
     for (const body of tasks) this.after(cx, body);

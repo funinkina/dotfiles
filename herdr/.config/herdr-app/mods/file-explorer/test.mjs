@@ -37,7 +37,7 @@ const tasks = new Set();
 const cx = { focus_handle: () => ({}), notify() {}, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), timer: { every() {}, after() {} }, spawn(run) {
   let over = false;
   const task = run(cx).finally(() => { over = true; tasks.delete(task); });
-  if (!/watchFolder|nextCommand/.test(String(run))) tasks.add(task); // these never end
+  if (!/watchFolder|nextCommand|woken/.test(String(run))) tasks.add(task); // these never end (the last: the rows' views)
   return { is_done: () => over };
 } };
 const settle = async () => { while (tasks.size) await Promise.all(tasks); };
@@ -81,6 +81,34 @@ try {
   fake.panesNow = [{ ...term, cwd: "/elsewhere" }, { pane: "d", tab: "new1", terminal: null, mod: "repo-changes" }]; fake.front = "d";
   await refresh();
   assert.deepEqual([panel.root, panel.activeFile()], [top, "a/edited"]);
+  // Rows are views, and a folder is gone through again only when something in it changed: what is asked for, and what is
+  // drawn again, after each kind of change. The views are stand-ins: a row that reads the same keeps its own.
+  {
+    const p = new Files(); p.init({}, cx);
+    const asked = [], again = [], parts = new Map();
+    p.list = { gen: 0, parts, wake() {}, row(key, sig) { asked.push(key); let part = parts.get(key); if (!part) parts.set(key, part = { view: { key } }); if (part.sig !== sig) again.push(key); part.sig = sig; return part.view; } };
+    const file = (name) => ({ name, dir: false }), gitOf = (marks, changed = {}) => ({ marks, changed, ignored: new Set(), root: "/r", checkout: "/r" });
+    Object.assign(p, { root: "/r", folders: new Set(["x", "y"]), git: gitOf({}), selection: new Set(),
+      entries: new Map([["", [{ name: "x", dir: true }, { name: "y", dir: true }, file("top")]], ["x", [file("a"), file("b")]], ["y", [file("c")]]]) });
+    const draw = (highlight = null) => { asked.length = again.length = 0; p.tree = []; p.listRows({}, highlight, null); return [asked.join(), again.join(), p.tree.join()]; };
+    const all = "x,x/a,x/b,y,y/c,top";
+    assert.deepEqual(draw(), [all, all, all]);
+    assert.deepEqual(draw(), ["", "", all]); // nothing changed: no folder is gone through
+    p.selection = new Set(["x/a"]); assert.deepEqual(draw(), ["x/a,x/b", "x/a", all]);
+    p.selection = new Set(["y/c"]); assert.deepEqual(draw(), ["x/a,x/b,y/c", "x/a,y/c", all]);
+    p.selection = new Set(); draw();
+    assert.deepEqual(draw("top"), ["x,y,top", "top", all]); // the keyboard's row
+    draw();
+    p.git = gitOf({ "/r/y/c": { mark: "M", path: "y/c", group: "unstaged", add: 2 } }, { "/r/y": "M" });
+    assert.deepEqual(draw(), ["x,y,y/c,top", "y,y/c", all]); // a status: its folder and the folder's own row
+    p.over = { dir: "x" }; assert.deepEqual(draw(), ["x,x/a,x/b,y,top", "x,x/a,x/b", all]); // a drop aimed at x: it and what is in it
+    p.over = null; draw();
+    p.folders.delete("x"); const folded = "x,y,y/c,top";
+    assert.deepEqual(draw(), ["x,y,top", "x", folded]);
+    p.folders.add("x"); assert.deepEqual(draw(), ["x,x/a,x/b,y,top", "x", all]); // unfolded: its rows are asked for again, not taken as kept
+    p.made("x/new", false); assert.equal(draw()[2], "x,x/a,x/b,x/new,y,y/c,top"); // a change inside a folder's list
+    p.list.gen++; assert.equal(draw()[0], "x,x/a,x/b,x/new,y,y/c,top"); // the views were let go: every folder again
+  }
   console.log("ok");
 } finally { rmSync(top, { recursive: true, force: true }); }
 process.exit(0);

@@ -4,7 +4,14 @@
 // the row above: the name, and the buttons. One file, since an import can't cross a stow link.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, appHome, checking, exec, focused, hc, home, keys, layout, layoutOptions, machines, notify, openOverlay, panes, pickFolder, props, run, setAgentOrder, setShared, shared, spaces, terminals, theme, watchFolder, window } from "herdr";
+import { agents as readAgents, appHome, checking, exec, focused, hc, home, keys, layout, layoutOptions as readOptions, machines, notify, openOverlay, panes as readPanes, pickFolder, props, readTextFile, run, setAgentOrder, setShared, shared, spaces as readSpaces, terminals as readTerminals, theme, watchFolder, window } from "herdr";
+
+// While the list is drawn, each of Herdr's lists is read once: a read copies all of it.
+let drawing = null;
+const once = (name, read) => () => drawing ? drawing[name] ??= read() : read();
+// A title is looked at with every drawing: what was found is kept.
+const kept = find => { const known = new Map(); return s => { if (!known.has(s)) { if (known.size > 500) known.clear(); known.set(s, find(s)); } return known.get(s); }; };
+const spaces = once("spaces", readSpaces), panes = once("panes", readPanes), agents = once("agents", readAgents), terminals = once("terminals", readTerminals), layoutOptions = once("options", readOptions);
 
 // ---- the sidebar itself (sidebar.js, menus.js)
 
@@ -115,7 +122,8 @@ function icon(name, size) {
 
 // ---- spaces (spaces.js)
 
-function spaceLocations(sp, ps) {
+const spaceLocations = (sp, ps) => drawing && sp === drawing.spaces && ps === drawing.panes ? drawing.locations ??= locate(sp, ps) : locate(sp, ps);
+function locate(sp, ps) {
   const spaceByTab = new Map();
   const cwdBySpace = new Map();
   for (const s of sp) for (const tab of s.tabs ?? []) spaceByTab.set(tab.id, s.id);
@@ -206,6 +214,10 @@ async function coreMachines() {
   return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
 }
 
+// Without a view of its own (the rail's cells, `herdr-app check`), a row is drawn with its list.
+const inline = (_key, _sig, build) => build();
+const redrawOwn = cx => cx.notify();
+
 class SpaceList {
   constructor(cx, persist) {
     this.persist = persist;
@@ -223,6 +235,8 @@ class SpaceList {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.lazy = inline;
+    this.redraw = redrawOwn;
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
@@ -505,12 +519,12 @@ class SpaceList {
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
     const target = out.map(r => r.w.id);
-    const key = JSON.stringify([order, target, ms]);
+    const key = () => JSON.stringify([order, target, ms]);
     if (order.every((id, i) => id === target[i])) {
       this.ordering = null;
-    } else if (this.ordering?.key !== key || this.orderingDue(now, ms)) {
+    } else if (this.ordering?.key !== key() || this.orderingDue(now, ms)) {
       const moved = new Set();
-      this.ordering = { key, at: Date.now(), machines: [] };
+      this.ordering = { key: key(), at: Date.now(), machines: [] };
       for (let i = 0; i < out.length; i++) {
         const from = order.indexOf(out[i].w.id);
         if (from === i) continue;
@@ -530,9 +544,13 @@ class SpaceList {
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = r => {
       const fill = markFill(t, colors[r.w.id]);
-      const closed = !collapsed && this.closed.has(r.w.id), kids = closed ? [] : inside.rows(r.w.id, r.tree);
-      // One child per space, so activeAt still counts spaces.
-      return v_flex().flex_none().gap(collapsed ? 0 : 1).child(collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp, !closed && inside.focused(r.w.id))).children(kids);
+      const closed = !collapsed && this.closed.has(r.w.id);
+      const focused = !closed && inside.focused(r.w.id), dragged = this.pressed === r.w.id || this.over === r.w.id;
+      const own = [r.w.name, r.w.tabs?.map(tab => tab.id).join(), r.w.active, r.w.status, r.i, r.tree, r.g && Object.values(r.g), fill, collapsed, closed, focused, dragged && [this.pressed, this.over, fromIndex], lettersOn(), this.hovered === r.w.id];
+      // One child per space, so activeAt still counts spaces. A space that reads the same is one view, rows and all.
+      return this.lazy(`group-${r.w.id}`, closed || !inside.sig ? own : own.concat(inside.sig(r.w.id)), () => v_flex().flex_none().gap(collapsed ? 0 : 1)
+        .child(this.lazy(`space-${r.w.id}`, own, () => collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp, focused)))
+        .children(closed ? [] : inside.rows(r.w.id, r.tree)));
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -563,7 +581,7 @@ class SpaceList {
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
-        .cursor_pointer().hover(s => s.bg(t.hover))
+        .cursor_pointer().hover(s => s.bg(t.hover)).active(s => s.bg(t.selected))
         .on_click((_e, cx) => {
           if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
           folded ? this.folded.delete(m) : this.folded.add(m);
@@ -584,12 +602,12 @@ class SpaceList {
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
-          .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().rounded(7)
-        .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+        .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected))
         .on_click(() => run("space.new", { machine: m ?? "" }))
         .when(collapsed, el => el.w(RAIL_CELL).rounded(6).justify_center().tooltip(`New space on ${m ?? "this computer"}`)
           .child(h_flex().size(18).rounded(5).border_1().border_color(t.dim).items_center().justify_center()
@@ -602,7 +620,7 @@ class SpaceList {
         .child(h_flex().gap(5).items_center()
           .child(div().flex_1().min_w(0).truncate().tooltip(login).text_size(11).text_color(t.muted).child(login))
           .child(div().id(`machine-login-copy-${m}`).flex_none().px(5).py(2).rounded(4)
-            .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
+            .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover)).active(s => s.bg(t.selected))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
       const items = [cell(head), ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : cell(empty)])];
@@ -674,11 +692,11 @@ class SpaceList {
       })
       .on_mouse_move((_e, cx) => {
         if (this.pressed === null) return;
-        const source = sp.find(s => s.id === this.pressed);
+        const source = spaces().find(s => s.id === this.pressed);
         const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
         if (this.over !== over) {
           this.over = over;
-          cx.notify();
+          this.redraw(cx);
         }
       })
       .on_mouse_up("left", (_e, cx) => {
@@ -690,7 +708,7 @@ class SpaceList {
           const index = spaces().findIndex(s => s.id === w.id);
           if (index !== -1) run("space.move", { id: from, index: index + 1 });
         } else if (from === w.id) run("space.select", { id: w.id });
-        cx.notify();
+        this.redraw(cx);
       })
       .on_mouse_down("right", () => this.menu(w))
       .child(
@@ -711,7 +729,7 @@ class SpaceList {
           })))
           .child(h_flex().id(`space-fold-${w.id}`).w(14).h(20).flex_none().items_center().justify_center().text_color(t.dim).cursor_pointer()
             .hover(s => s.text_color(t.foreground)).tooltip(closed ? "Unfold" : "Fold")
-            .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.toggle(w.id); cx.notify(); })
+            .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.toggle(w.id); this.redraw(cx); })
             .child(icon(closed ? "chevron-right" : "chevron-down", 13))),
       );
   }
@@ -773,7 +791,8 @@ const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
 
 // Keep the same title rules as the shipped Agents list.
-const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
+const clean = kept(s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim());
+const isPath = kept(title => /^[~/]|^[A-Za-z]:\\/.test((title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, "")));
 
 function labelsFor(list) {
   const leads = new Map();
@@ -793,11 +812,11 @@ function labelsFor(list) {
     const lead = many ? a : leads.get(a.tab);
     const program = lead?.program?.name;
     const live = clean(lead?.title);
-    const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+    const path = isPath(lead?.title);
     const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
     const label = tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : a.title || a.program?.name || "";
     const detail = /^\d+$/.test(label) ? null : label;
-    const key = JSON.stringify([a.space_name, detail]);
+    const key = `${a.space_name}\u0001${detail}`;
     seen.set(key, (seen.get(key) ?? 0) + 1);
     labels.set(a.address, { label, detail, key });
   }
@@ -824,7 +843,7 @@ function appIcon(program, size, t) {
 
 // The button at the end of a row.
 const rowButton = (t, id, glyph, label, action) => h_flex().id(id).size(20).flex_none().items_center().justify_center().rounded(5)
-  .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label)
+  .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected)).cursor_pointer().tooltip(label)
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
   .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(icon(glyph, 13));
 
@@ -863,7 +882,11 @@ function helperChoices() {
 }
 const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON.stringify(choices));
 
+// "claude-haiku-4-5-20251001" -> "Haiku 4.5", as the Subagents panel names them.
+const modelName = (id = "") => id.replace(/^claude-|-\d{8}$/g, "").replace(/^[a-z]/, c => c.toUpperCase()).replace("-", " ").replace(/-/g, ".");
+
 const hasAbout = a => a.app === "claude-code" && !a.address.includes("/");
+const SCAN = `${appHome()}/mods/subagents/scan.sh`, CONTEXT = `${home()}/.cache/claude-context`;
 const CONTEXT_HIGH = 60, CONTEXT_FULL = 85; // as the pane header colors them
 
 // Rows start in line with the space's name; a worktree's further in.
@@ -879,29 +902,81 @@ class AgentList {
     catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
 
-    this.about = {}; // agent address -> how full its context is, in %, and a line on what it does or said
+    this.about = {}; // agent address -> its session, how full its context is, in %, and a line on what it does or said
+    this.seen = {}; // agent address -> the state its line was last read in
+    this.stale = new Set(); // agents whose line is to be read again
+    this.gone = []; // sessions whose agent has just gone, for the past ones
+    this.lazy = inline;
+    this.redraw = redrawOwn;
     if (!persist) return;
     cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
-    this.readAbout(cx);
-    cx.timer.every(4000, cx => { if (window()?.visible) this.readAbout(cx); });
+    // statusline.sh saves a session's context each time it says something: its line is read then, and nothing polls.
+    cx.spawn(async cx => {
+      for (;;) {
+        let ids;
+        try { ids = (await watchFolder(CONTEXT)).map(base); }
+        catch { await cx.sleep(4000); } // no such folder yet: as often as it used to be asked
+        // One that isn't a known session's is a new one's, after /clear.
+        const known = ids && Object.entries(this.about).filter(([, s]) => ids.includes(s.id)).map(([address]) => address);
+        for (const address of known?.length ? known : Object.keys(this.seen)) this.stale.add(address);
+        this.read(cx);
+      }
+    });
   }
 
-  // From Claude's files, so not for a terminal on another machine. Nothing changes once an agent has stopped.
-  readAbout(cx) {
-    if (this.reading) return;
-    this.reading = true;
-    cx.spawn(async cx => {
-      const next = Object.fromEntries(await Promise.all(agents().filter(hasAbout).map(async a => {
-        const known = this.about[a.address];
-        if (known && a.status !== "working" && Date.now() - a.since > 30000) return [a.address, known];
-        const [context, text] = (await exec("sh", [`${appHome()}/mods/subagents/scan.sh`, "about", a.address]).catch(() => null))?.stdout.split("\n") ?? [];
-        return [a.address, { full: parseInt(context) || 0, text: text || known?.text || "" }];
-      })));
-      this.reading = false;
-      if (JSON.stringify(next) === JSON.stringify(this.about)) return;
-      this.about = next;
-      cx.notify();
-    });
+  // Each stale agent's session, context and line. From Claude's files, so not for a terminal on another machine.
+  read(cx) {
+    const all = terminals();
+    for (const address of this.stale) {
+      const k = all.find(k => k.address === address), known = this.about[address] ?? {};
+      this.stale.delete(address);
+      if (!k || !(address in this.seen)) continue; // its agent went meanwhile
+      if (known.busy) { known.again = true; continue; }
+      (this.about[address] = known).busy = true;
+      cx.spawn(async cx => {
+        try {
+          const pid = k.foreground?.pid;
+          let session = {};
+          try { session = JSON.parse(await readTextFile(`${home()}/.claude/sessions/${pid}.json`)) ?? {}; } catch {}
+          // The terminal's program isn't Claude itself (a script started it): asked once per program.
+          const id = session.sessionId ?? (known.pid === pid ? known.id : (await exec("sh", [SCAN, "id", address])).stdout.trim());
+          const context = id && await readTextFile(`${CONTEXT}/${id}`).catch(() => null);
+          const text = id ? (await exec("sh", [SCAN, "about", id, JSON.stringify(k.report ?? {})])).stdout.trim() : "";
+          const subs = id ? (await exec("sh", [SCAN, "subs", id])).stdout.split("\n").flatMap(line => {
+            try { const { file, title, state, model, started, updated } = JSON.parse(line); return [{ file, title, state, model, started, updated }]; } catch { return []; }
+          }).sort((a, b) => (a.state === "running") - (b.state === "running") || a.started - b.started).reverse() : [];
+          const next = { pid, id, cwd: session.cwd ?? k.cwd, context, full: parseInt(context) || 0, text: text || (known.id === id && known.text) || "", subs,
+            subsKey: subs.map(s => [s.file, s.state, s.title, s.model].join("|")).join("\n") };
+          if (this.about[address] !== known) return; // its agent went meanwhile
+          const changed = next.full !== known.full || next.text !== known.text || next.subsKey !== known.subsKey;
+          const told = next.context !== known.context;
+          Object.assign(known, next);
+          // The pane header shows it, and reads no file of its own.
+          if (told) setShared("claude.context", Object.fromEntries(Object.entries(this.about).map(([address, s]) => [address, s.context])));
+          if (changed) cx.notify();
+        } catch {}
+        known.busy = false;
+        // What came while it was read is read after a pause: a working session writes all the time. So is one whose subagents run.
+        if (known.again || known.subs?.some(s => s.state === "running")) { known.again = false; await cx.sleep(3000); if (this.about[address] === known) { this.stale.add(address); this.read(cx); } }
+      });
+    }
+  }
+
+  // Called with each drawing of the list: an agent whose state changed is read again, and one that went leaves its session.
+  note(list, all) {
+    const next = {}, pids = new Map(all.map(k => [k.address, k.foreground?.pid]));
+    for (const a of list.filter(hasAbout)) {
+      next[a.address] = `${a.status} ${a.since} ${pids.get(a.address)}`;
+      if (next[a.address] !== this.seen[a.address]) this.stale.add(a.address);
+    }
+    for (const address of Object.keys(this.about)) if (!(address in next)) {
+      const { id, cwd } = this.about[address], title = this.titles?.[address];
+      if (id && cwd && title) this.gone.push({ id, cwd, title, at: Math.floor(Date.now() / 1000), running: false });
+      delete this.about[address];
+    }
+    this.titles = Object.fromEntries(list.map(a => [a.address, clean(a.title)]));
+    this.seen = next;
+    return this.stale.size > 0 || this.gone.length > 0;
   }
 
   restorePins(all) {
@@ -938,13 +1013,13 @@ class AgentList {
     const request = { pinned, accepted: false, visible: true };
     this.pendingPins.set(address, request);
     this.hovered = null;
-    cx.notify();
+    this.redraw(cx);
     // The feedback can expire while an older request still holds up this one.
     cx.timer.after(4000, cx => {
       if (this.pendingPins.get(address) !== request) return;
       request.visible = false;
       if (request.accepted) this.pendingPins.delete(address);
-      cx.notify();
+      this.redraw(cx);
     });
 
     // Use the same core label as terminal.pin, with a result we can check.
@@ -962,7 +1037,7 @@ class AgentList {
           if (this.pendingPins.get(address) !== next) continue;
           if (accepted && next.visible) next.accepted = true;
           else this.pendingPins.delete(address);
-          cx.notify();
+          this.redraw(cx);
           break;
         }
       } finally {
@@ -996,13 +1071,12 @@ class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  row(t, a, { label, detail }, members, now, indent, folded, forced) {
+  row(t, a, { label, detail }, members, duration, indent, folded, forced) {
     const toggle = (_e, cx) => {
       cx.stop_propagation();
       saveHelperChoices({ ...helperChoices(), [a.address]: !folded });
-      cx.notify();
+      this.redraw(cx);
     };
-    const duration = age(now - this.changed[a.address].at);
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
     const { full = 0, text = "" } = this.about[a.address] ?? {}, two = hasAbout(a), blocked = a.status === "blocked";
     const pic = appIcon(a.program, 15, t);
@@ -1011,7 +1085,7 @@ class AgentList {
     return v_flex().id(`agent-${a.address}`).relative().h(two ? ROW : 34).pl(indent).pr(10).gap(1).rounded(9).flex_none().justify_center()
       .when(blocked, el => el.bg(t.blocked + "14"))
       .when(a.focused, el => el.bg(t.selected))
-      .hover(s => s.bg(t.hover)).cursor_pointer()
+      .hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).cursor_pointer()
       .tooltip([[blocked && "Needs you", a.space_name, detail, machine].filter(Boolean).join(" · "), text].filter(Boolean).join("\n"))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
@@ -1028,13 +1102,13 @@ class AgentList {
         .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
           .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
           .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
-            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected))
             .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
           .when(folded, btn => btn.child(String(members.length)))))
         .when(this.hovered === a.address, el => el.child(
           div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
-            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected))
             .tooltip(a.pinned ? "Unpin" : "Pin to the top of its space")
             .on_click((_e, cx) => {
               cx.stop_propagation();
@@ -1052,7 +1126,7 @@ class AgentList {
   subRow(t, parent, { terminal: k, status, lines }, shown, listed, indent) {
     const pic = appIcon(k.program, 14, t);
     return h_flex().id(`helper-${parent}-${k.address}`).relative().h(30).pl(indent + 20).pr(10).rounded(9).flex_none().items_center()
-      .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
+      .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).cursor_pointer()
       .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(19).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
@@ -1060,6 +1134,22 @@ class AgentList {
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
       .child(gutter(t, status, { top: 5, height: 20 }));
+  }
+
+  // One of Claude's own subagents, under its session's row: a click shows it in the Subagents panel.
+  subagentRow(t, a, s, indent) {
+    return h_flex().id(`sub-${a.address}-${s.file}`).relative().h(30).pl(indent + 20).pr(10).rounded(9).flex_none().items_center()
+      .hover(st => st.bg(t.hover)).active(st => st.bg(t.selected)).cursor_pointer().tooltip([s.title, modelName(s.model)].filter(Boolean).join(" · "))
+      .on_click(() => {
+        run("pane.focus", { pane: a.pane });
+        setShared("subagents.pick", { file: s.file, at: Date.now() });
+        run("my-tabs.panel-subagents");
+      })
+      .child(div().self_start().mt(-4).w(9).h(19).mr(4).flex_none().border_l(1.5).border_b(1.5).rounded_bl(6).border_color(t.input))
+      .child(image("icons/claude.svg").size(14).mr(8).flex_none().opacity(s.state === "running" ? 0.9 : 0.45))
+      .child(div().flex_1().min_w(0).truncate().text_color(s.state === "running" ? t.foreground : t.muted).child(s.title))
+      .child(div().flex_none().ml(8).text_size(11.5).text_color(t.dim).child(modelName(s.model)))
+      .child(gutter(t, s.state === "running" ? "working" : s.state === "done" ? "done" : "idle", { top: 5, height: 20 }));
   }
 
   // What SpaceList draws under each space: rows(space, tree), whether the focused agent is there, and the order.
@@ -1094,38 +1184,52 @@ class AgentList {
     const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
     const now = Date.now();
     this.track(list, now);
+    this.due = this.persist && this.note(list, all);
     const titles = labelsFor(list), shown = focused()?.agent, choices = helperChoices();
     const top = list.filter(a => rail || a.pinned || !nested.has(a.address));
-    const under = id => { const mine = top.filter(a => a.space === id); return [...mine.filter(a => a.pinned), ...mine.filter(a => !a.pinned)]; };
+    const spaced = Map.groupBy([...top.filter(a => a.pinned), ...top.filter(a => !a.pinned)], a => a.space), under = id => spaced.get(id) ?? [];
+    const helpersOn = layoutOptions().helpers === "folded";
+    // Its subagents that run, or ended in the last 10 minutes.
+    const subsOf = a => (this.about[a.address]?.subs ?? []).filter(s => s.state === "running" || now - s.updated < 600e3);
+    // What an agent's row, and its helpers' rows, are drawn from.
+    const sigOf = a => { const about = this.about[a.address], kids = helpers.get(a.address), label = titles.get(a.address);
+      return [a.address, a.status, a.focused, a.pinned, a.pane, a.tab, a.space_name, a.tab_name, a.program?.key, a.program?.name, this.hovered === a.address, label.label, label.detail, age(now - this.changed[a.address].at),
+        choices[a.address], about?.full, about?.text, subsOf(a).map(s => [s.file, s.state, s.title, s.model]), kids.map(k => [k.status, k.lines, k.terminal.address, k.terminal.name || k.terminal.template || k.terminal.program?.name, k.terminal.program?.key, listed.has(k.terminal.address)])]; };
     return {
+      sig: id => [rail, shown, helpersOn].concat(...under(id).map(sigOf)),
       focused: id => !rail && top.some(a => a.space === id && a.focused),
       order: ids => setAgentOrder(ids.flatMap(under).map(a => a.address)),
       rows: (id, tree) => under(id).flatMap(a => {
         // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
-        if (rail) return [h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
-          .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        if (rail) return [this.lazy(`agent-${a.address}`, ["rail", a.status, a.focused, a.pane, a.space_name, a.tab_name, a.program?.key], () => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
+          .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).active(s => s.bg(t.selected))
           .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
           .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(t.muted).child("•")))
-          .child(mark(t, a.status)))];
-        const kids = helpers.get(a.address);
+          .child(mark(t, a.status))))];
+        const kids = helpers.get(a.address), subs = subsOf(a);
         const forced = kids.some(k => k.status === "blocked");
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
-        const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
-        const indent = indentOf(tree);
-        return [this.row(t, a, titles.get(a.address), kids, now, indent, folded, forced),
-          ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, indent)))];
+        const folded = (choices[a.address] ?? helpersOn) && !forced;
+        const indent = indentOf(tree), duration = age(now - this.changed[a.address].at), { full, text } = this.about[a.address] ?? {};
+        return [this.lazy(`agent-${a.address}`, [indent, folded, forced].concat(sigOf(a)),
+          () => this.row(t, a, titles.get(a.address), [...subs.map(s => ({ status: s.state === "running" ? "working" : "idle" })), ...kids], duration, indent, folded, forced)),
+          ...(folded ? [] : subs.map((s, i) => this.lazy(`sub-${a.address}-${s.file}`, [s.state, s.title, s.model, indent],
+            () => this.subagentRow(t, a, s, indent)))),
+          ...(folded ? [] : kids.map(k => this.lazy(`helper-${a.address}-${k.terminal.address}`, [k.status, k.lines, k.terminal.name || k.terminal.template || k.terminal.program?.name, k.terminal.address === shown, listed.has(k.terminal.address), indent],
+            () => this.subRow(t, a.address, k, shown, listed, indent))))];
       }),
     };
   }
 }
 
 // The folder each space on this computer is in: its repo's, when it is in one.
+const repoTop = kept(repo => JSON.parse(repo)[1].replace(/\/\.git$/, ""));
 function places(git) {
   const sp = spaces(), { locations } = spaceLocations(sp, panes());
   return sp.flatMap((s, i) => {
     const { machine, cwd, key } = locations[i];
     if (machine || !cwd) return [];
-    const top = git[key]?.repo && JSON.parse(git[key].repo)[1].replace(/\/\.git$/, "");
+    const top = git[key]?.repo && repoTop(git[key].repo);
     return [{ id: s.id, dir: top && within(cwd, top) ? top : cwd }];
   });
 }
@@ -1144,7 +1248,7 @@ function shells() {
 }
 
 const shellRow = (t, p, indent) => h_flex().id(`shell-${p.terminal}`).h(32).pl(indent).pr(8).gap(8).rounded(9).flex_none().items_center()
-  .when(p.shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer().tooltip(p.cwd ?? p.title)
+  .when(p.shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).cursor_pointer().tooltip(p.cwd ?? p.title)
   .on_click(() => run("pane.focus", { pane: p.pane }))
   .child(h_flex().w(15).flex_none().opacity(0.7).child(appIcon(p.program, 15, t) ?? div()))
   .child(div().flex_1().min_w(0).truncate().text_color(p.shown ? t.foreground : t.muted).child(p.label))
@@ -1159,6 +1263,10 @@ class PastList {
   constructor(cx, persist) {
     this.list = [];
     this.stamp = "";
+    this.closed = []; // sessions whose tab has just closed: listed at once, until the files say so too
+    this.memo = {};
+    this.lazy = inline;
+    this.redraw = redrawOwn;
     this.opened = new Map(); // session -> when it was clicked: its row goes until it is seen running
     try { this.open = new Set(JSON.parse(localStorage.getItem("past.open") ?? "[]")); } catch { this.open = new Set(); }
     if (!persist) return;
@@ -1166,7 +1274,7 @@ class PastList {
     let due = 10, before = 0;
     cx.timer.every(1000, cx => {
       const now = agents().length;
-      if (now < before) due = 2; // one ended: its session is listed once its program is gone
+      if (now < before) due = 2; // one ended: its files say so once its program is gone
       before = now;
       if (--due > 0 || !window()?.visible) return;
       due = 10;
@@ -1179,7 +1287,7 @@ class PastList {
     this.reading = true;
     cx.spawn(async cx => {
       try {
-        const r = await exec("sh", [`${appHome()}/mods/space-agents/past.sh`, this.stamp], { timeout: 30000 });
+        const r = await exec("python3", [`${appHome()}/mods/space-agents/past.py`, this.stamp], { timeout: 30000 });
         if (r.code === 0 && r.stdout) {
           const [stamp, ...lines] = r.stdout.trim().split("\n");
           this.list = lines.map(line => JSON.parse(line)).sort((a, b) => b.at - a.at);
@@ -1194,43 +1302,60 @@ class PastList {
   // Space -> its sessions: those of the folder it is in (its repo, when in one) and of the folders
   // under it, unless another space is nearer. The home folder has only its own, or it would have all.
   bySpace(git) {
-    const at = places(git), now = Date.now(), titles = new Set(agents().map(a => clean(a.title))), out = new Map();
-    for (const s of this.list) {
-      if (now - (this.opened.get(s.id) ?? 0) < 20000 || s.running && titles.has(clean(s.title))) continue;
+    const at = places(git), now = Date.now(), titles = agents().map(a => clean(a.title));
+    // A closed tab's session is listed for a while even if the files don't have it yet: Claude is still stopping.
+    this.closed = this.closed.filter(s => now - s.at * 1000 < 15000);
+    const list = this.closed.length ? [...this.closed.filter(s => !this.list.some(known => known.id === s.id)), ...this.list] : this.list;
+    const hidden = [...[...this.opened].filter(([, at]) => now - at < 20000).map(([id]) => id), ...list.filter(s => s.running && titles.includes(clean(s.title))).map(s => s.id)];
+    // The same answer until one of these changes: the list is drawn far more often.
+    const key = [this.stamp, at.map(p => p.id + p.dir), hidden, this.closed.map(s => s.id)].join("|");
+    if (key === this.memo.key) return this.memo.out;
+    const out = new Map();
+    for (const s of list) {
+      if (hidden.includes(s.id)) continue;
       const near = at.filter(({ dir }) => dir === home() ? s.cwd === dir : within(s.cwd, dir));
       const depth = Math.max(...near.map(({ dir }) => dir.length));
       for (const { id, dir } of near) if (dir.length === depth) out.set(id, [...(out.get(id) ?? []), s]);
     }
+    this.memo = { key, out, n: (this.memo.n ?? 0) + 1 }; // n: which answer this is, for those who draw from it
     return out;
   }
 
   rows(t, space, list, indent) {
     const all = this.open.has(space), more = list.length - PAST_SHOWN;
-    const rows = list.slice(0, all ? PAST_MOST : PAST_SHOWN).map(s => h_flex().id(`past-${space}-${s.id}`).h(30).pl(indent).pr(10).gap(8).rounded(9).flex_none().items_center()
-      .hover(st => st.bg(t.hover)).cursor_pointer().tooltip(`Open again · ${s.title} · ${s.cwd}`)
+    const now = Date.now();
+    const rows = list.slice(0, all ? PAST_MOST : PAST_SHOWN).map(s => { const ago = age(now - s.at * 1000); return this.lazy(`past-${space}-${s.id}`, [s.title, s.cwd, ago, indent], () => h_flex().id(`past-${space}-${s.id}`).h(30).pl(indent).pr(10).gap(8).rounded(9).flex_none().items_center()
+      .hover(st => st.bg(t.hover)).active(st => st.bg(t.selected)).cursor_pointer().tooltip(`Open again · ${s.title} · ${s.cwd}`)
       .on_click((_e, cx) => {
         this.opened.set(s.id, Date.now());
         run("tab.new", { space, folder: s.cwd, argv: ["claude", "--resume", s.id] });
-        cx.notify();
+        this.redraw(cx);
       })
       .child(image("icons/claude.svg").size(15).flex_none().opacity(0.4))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(s.title))
-      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(age(Date.now() - s.at * 1000))));
-    if (more > 0) rows.push(h_flex().id(`past-more-${space}`).h(26).pl(indent).pr(10).gap(8).rounded(9).flex_none().items_center()
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago))); });
+    if (more > 0) rows.push(this.lazy(`past-more-${space}`, [all, more, indent], () => h_flex().id(`past-more-${space}`).h(26).pl(indent).pr(10).gap(8).rounded(9).flex_none().items_center()
       .text_size(11.5).text_color(t.dim).cursor_pointer().hover(st => st.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => {
         if (all) this.open.delete(space); else this.open.add(space);
         const live = new Set(spaces().map(s => s.id));
         localStorage.setItem("past.open", JSON.stringify([...this.open].filter(id => live.has(id))));
-        cx.notify();
+        this.redraw(cx);
       })
       .child(h_flex().w(15).flex_none().justify_center().child(icon(all ? "chevron-down" : "chevron-right", 11)))
-      .child(all ? "Show fewer" : `${Math.min(more, PAST_MOST - PAST_SHOWN)} more`));
+      .child(all ? "Show fewer" : `${Math.min(more, PAST_MOST - PAST_SHOWN)} more`)));
     return rows;
   }
 }
 
 // ---- the list (main.js)
+
+// A row as a view of its own: the pointer over it, or a change to it, draws that row again and not the whole list.
+const LISTS = new Map(); // list -> its rows, by key
+class Row extends View {
+  init({ list, key }) { this.row = LISTS.get(list)?.get(key); }
+  render() { return this.row?.build() ?? div(); }
+}
 
 export default class SpaceAgents extends View {
   init(_props, cx) {
@@ -1242,11 +1367,71 @@ export default class SpaceAgents extends View {
     this.agents = new AgentList(cx, persist);
     this.past = new PastList(cx, persist);
     this.scroll = ScrollHandle.new();
+    this.rows = new Map(); // key -> { build, sig: what its view shows, next: what it should, view, used }
+    if (!persist) return;
+    const list = `${Date.now()}-${LISTS.size}`;
+    LISTS.set(list, this.rows);
+    const row = (key, sig, build) => this.row(key, sig, build), redraw = cx => { cx.notify(); this.again = true; this.wake?.(); };
+    for (const part of [this.spaces, this.agents, this.past]) Object.assign(part, { lazy: row, redraw });
+    // Views can't be made or told to draw while this is being drawn: it is done right after.
+    this.wake = () => { this.woken = true; this.resume?.(); };
+    cx.spawn(async cx => {
+      for (let failed = 0; failed < 3;) {
+        while (!this.woken) await new Promise(resume => { this.resume = resume; });
+        this.woken = false;
+        try {
+          const made = [];
+          for (const view of this.lost?.splice(0) ?? []) try { view.release(); } catch {}
+          for (const [key, part] of this.rows) {
+            if (!part.used) { part.view?.release(); this.rows.delete(key); }
+            else if (!part.view) made.push([part, cx.new(Row, { list, key }), part.next, key]);
+            else if (part.sig !== part.next) { cx.notify(part.view); part.sig = part.next; }
+          }
+          // A turn that fails takes the views it made with it: they are shown from the next turn on.
+          if (made.length) await cx.sleep(0);
+          // A drawing in the meantime may have let go of its row: its view is released, not kept.
+          for (const [part, view, sig, key] of made) if (this.rows.get(key) === part) Object.assign(part, { view, sig }); else view.release();
+          // An icon or image that loads after a view's first frame shows only when it is drawn again.
+          // Only a view still listed: telling a released one to draw fails the turn, and Herdr then releases what that turn made.
+          if (made.length) cx.timer.after(500, cx => { for (const [part, view, , key] of made) if (this.rows.get(key) === part && part.view === view) cx.notify(view); });
+          if (this.agents.gone.length) { this.past.closed.push(...this.agents.gone.splice(0)); this.again = true; }
+          this.agents.read(cx);
+          // A changed row was drawn with the list, and has its view from the next drawing on.
+          if (this.again) cx.notify();
+          this.again = false;
+        } catch {
+          // Whatever went wrong, no view is trusted: all are drawn in place, and made again.
+          failed++;
+          for (const part of this.rows.values()) try { part.view?.release(); } catch {}
+          this.rows.clear();
+          cx.notify();
+        }
+      }
+      this.wake = null;
+    });
+  }
+
+  // A row's view, once it shows what `sig` says; until then (one frame) the row is drawn here.
+  row(key, sig, build) {
+    if (!this.wake) return build();
+    let row = this.rows.get(key);
+    if (row?.used) return build(); // asked for twice: a view can be shown once
+    if (!row) this.rows.set(key, row = {});
+    row.used = true; row.next = this.look + sig.join("\u0001");
+    // A space's rows are asked for while it is drawn: they are its own, and in use whenever its view is.
+    row.build = !key.startsWith("group-") ? build : () => { const outer = this.inner; this.inner = row.inner = []; try { return build(); } finally { this.inner = outer; } };
+    this.inner?.push(key);
+    if (row.view && row.sig === row.next) {
+      for (const inner of row.inner ?? []) { const part = this.rows.get(inner); if (part) part.used = true; }
+      return row.view;
+    }
+    this.due = true;
+    return row.build();
   }
 
   button(t, id, glyph, label, action) {
     return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(7)
-      .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label)
+      .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected)).cursor_pointer().tooltip(label)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(icon(glyph, 15));
   }
 
@@ -1268,8 +1453,7 @@ export default class SpaceAgents extends View {
       .child(toggle);
   }
 
-  title(t) {
-    const needs = agents().filter(a => a.status === "blocked").length;
+  title(t, needs) {
     return h_flex().gap(6).items_center().child("Spaces")
       .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`${needs} ${needs === 1 ? "needs" : "need"} you`)));
   }
@@ -1309,12 +1493,23 @@ export default class SpaceAgents extends View {
       if (this.spaces.closed.has(current)) this.spaces.toggle(current);
       this.revealed = null;
     }
-    const others = narrow ? [] : shells(), allClosed = ids.every(id => this.spaces.closed.has(id));
+    // The last drawing threw, maybe at a view Herdr had released: this one draws every row in place, and they are made again.
+    if (this.drawing) { this.lost = [...this.lost ?? [], ...[...this.rows.values()].map(row => row.view).filter(Boolean)]; this.rows.clear(); }
+    this.drawing = true;
+    for (const row of this.rows.values()) row.used = false;
+    this.due = Boolean(this.lost?.length);
+    this.look = Object.values(t).join(); // a theme's colors are in each row
+    const others = narrow ? [] : shells(), allClosed = ids.every(id => this.spaces.closed.has(id)), needs = agents().filter(a => a.status === "blocked").length;
     const inside = this.agents.inside(t, narrow), past = narrow ? new Map() : this.past.bySpace(this.spaces.git);
+    const shellsOf = Map.groupBy(others, p => p.space), minute = Math.floor(Date.now() / 60000);
+    const shellSig = p => [p.terminal, p.pane, p.tab, p.label, p.shown, p.cwd ?? p.title, p.program?.key];
     const spaceRows = this.spaces.rows(t, narrow, allSpaces, { ...inside,
+      // The minute for the ages (they move with nothing else), and past.memo for a space's past sessions.
+      sig: id => [minute, this.past.memo.n, this.past.open.has(id)].concat(inside.sig(id), ...(shellsOf.get(id) ?? []).map(shellSig)),
       focused: id => inside.focused(id) || others.some(p => p.space === id && p.shown),
-      rows: (id, tree) => [...inside.rows(id, tree), ...others.filter(p => p.space === id).map(p => shellRow(t, p, indentOf(tree))),
+      rows: (id, tree) => [...inside.rows(id, tree), ...(shellsOf.get(id) ?? []).map(p => this.row(`shell-${p.terminal}`, shellSig(p).concat(tree), () => shellRow(t, p, indentOf(tree)))),
         ...this.past.rows(t, id, past.get(id) ?? [], indentOf(tree))] });
+    if (this.due || this.agents.due || [...this.rows.values()].some(row => !row.used)) this.wake?.();
     if (current !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.narrow !== narrow) {
       this.revealed = current;
       this.revealedAt = this.spaces.activeAt;
@@ -1325,13 +1520,13 @@ export default class SpaceAgents extends View {
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
       })
-      .child(this.heading(t, narrow ? "" : this.title(t)).mt(1).mx(narrow ? 0 : 8)
+      .child(this.row("heading", [narrow, needs, allClosed, current, ids], () => this.heading(t, narrow ? "" : this.title(t, needs)).mt(1).mx(narrow ? 0 : 8)
         .when(narrow, el => el.justify_center().pl(0))
         .child(h_flex().flex_none().gap(2)
           .when(!narrow, el => el
-            .child(this.button(t, "sheet-only", "space-agents/only", "Fold all but the current space", (_e, cx) => { this.spaces.close(ids.filter(id => id !== current)); cx.notify(); }))
-            .child(this.button(t, "sheet-fold", "space-agents/fold", allClosed ? "Unfold all" : "Fold all", (_e, cx) => { this.spaces.close(allClosed ? [] : ids); cx.notify(); })))
-          .child(this.button(t, "sheet-new-space", "plus", "New space…", (_e, cx) => this.newSpace(cx)))))
+            .child(this.button(t, "sheet-only", "space-agents/only", "Fold all but the current space", (_e, cx) => { this.spaces.close(ids.filter(id => id !== current)); this.spaces.redraw(cx); }))
+            .child(this.button(t, "sheet-fold", "space-agents/fold", allClosed ? "Unfold all" : "Fold all", (_e, cx) => { this.spaces.close(allClosed ? [] : ids); this.spaces.redraw(cx); })))
+          .child(this.button(t, "sheet-new-space", "plus", "New space…", (_e, cx) => this.newSpace(cx))))))
       .child(v_flex().id("sheet-spaces").flex_1().min_h(0).gap(narrow ? 0 : 2).px(narrow ? 0 : 8)
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
@@ -1348,7 +1543,7 @@ export default class SpaceAgents extends View {
 
   render() {
     const root = layout(), node = findNode(root, SIDEBAR.id), width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
-    if (this.part !== "top") return this.spaceList(theme(), !expanded(width));
+    if (this.part !== "top") try { drawing = {}; const list = this.spaceList(theme(), !expanded(width)); this.drawing = false; return list; } finally { drawing = null; }
     rememberWidth(root, node);
     return this.top(theme(), !expanded(width), window()?.platform === "macos", width);
   }

@@ -17,6 +17,7 @@
 // `file-explorer.copy-relative-path` copy the selected rows' paths; `file-explorer.delete` moves
 // them to the Trash, or where there is none, asks and deletes them for good.
 // Modified from Herdr's `files` mod (version 0.1.16, Apache-2.0): see NOTICE at the repository root.
+import { Rows } from "./rows.js";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, watchFolder, pickFiles, theme, settings, window, props, layout, openOverlay, notify, nextCommand, keys, checking, run, shared, setShared } from "herdr";
@@ -290,6 +291,22 @@ function gitMarks(status, root, checkout = root, lines = new Map()) {
 }
 
 const EMPTY_GIT = gitMarks(null);
+// A number for an object, the same while it is the same object.
+const IDS = new WeakMap();
+let ids = 0;
+// What a git status says of each folder's own entries, by folder: a folder's rows change only with these.
+const BY_DIR = new WeakMap();
+function byDir(git) {
+  let map = BY_DIR.get(git);
+  if (map) return map;
+  BY_DIR.set(git, map = new Map());
+  const note = (path, what) => { const dir = ops.parent(path); map.set(dir, `${map.get(dir) ?? ""}\n${path}${what}`); };
+  for (const path in git.marks) { const m = git.marks[path]; note(path, `:${m.mark}:${m.add}:${m.del}:${m.path}:${m.group}`); }
+  for (const path in git.changed) note(path, `/${git.changed[path]}`);
+  for (const path of git.ignored) note(path, "!");
+  return map;
+}
+const idOf = o => { if (!o) return 0; let id = IDS.get(o); if (!id) IDS.set(o, id = ++ids); return id; };
 
 export default class Files extends View {
   init(_props, cx) {
@@ -305,6 +322,9 @@ export default class Files extends View {
     this.scroll = ScrollHandle.new();
     this.tree = [];
     this.cursor = null;
+    this.kept = new Map(); // folder -> { stamp, paths, parts, kids }: its rows as last gone through
+    this.pass = 0; // counts the drawings
+    this.edits = 0; // counts the changes made inside a folder's list (the list itself stays the same one)
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set();
     this.git = EMPTY_GIT;
@@ -325,6 +345,7 @@ export default class Files extends View {
     this.refresh(cx);
     // Background work: not in a check, which would leave the timer and the loop stranded.
     if (checking()) return;
+    this.list = new Rows(cx);
     cx.timer.every(500, cx => {
       const requested = !p?.overlay && shared("file-explorer.folder")?.request;
       if (requested && key() !== this.context?.key) this.refresh(cx);
@@ -738,6 +759,7 @@ export default class Files extends View {
     this.entries = new Map([...this.entries].map(([path, list]) => [swap(path), list]));
     const list = this.entries.get(ops.parent(to));
     if (entry && list) {
+      this.edits++;
       list.push({ ...entry, name: ops.base(to) });
       list.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     }
@@ -748,6 +770,7 @@ export default class Files extends View {
     const into = ops.parent(path), list = this.entries.get(into);
     if (into) this.folders.add(into);
     if (list && !list.some(e => e.name === ops.base(path))) {
+      this.edits++;
       list.push({ name: ops.base(path), dir });
       list.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     }
@@ -763,6 +786,7 @@ export default class Files extends View {
   // Takes an entry out of its folder's list, and returns it.
   take(path) {
     const list = this.entries.get(ops.parent(path)), at = list?.findIndex(e => e.name === ops.base(path)) ?? -1;
+    this.edits++;
     return at < 0 ? null : list.splice(at, 1)[0];
   }
 
@@ -1001,6 +1025,29 @@ export default class Files extends View {
     cx.notify();
   }
 
+  // The rows, each folder's gone through only if something in it changed since it last was.
+  listRows(t, highlight, dragAll) {
+    // What changes rows of one folder only, by folder: the open, the selected, the highlighted and the dragged in it.
+    let keep = null;
+    if (this.list?.wake && this.root) {
+      keep = new Map();
+      const note = (path, what) => { const dir = ops.parent(path); keep.set(dir, `${keep.get(dir) ?? ""}\n${what}${path}`); };
+      const several = dragAll ? dragAll.join("\n") : "";
+      for (const path of this.folders) note(path, "o");
+      for (const path of this.selection) note(path, `s${several}`);
+      if (highlight) note(highlight, "h");
+      if (this.drag?.moving && !this.drag.out) for (const item of this.drag.items ?? [this.drag]) note(item.path, "d");
+      // What changes rows in a way no folder's own stamp says: then every folder is gone through.
+      const key = `${this.list.gen}\n${this.edits}\n${[...this.nestedGit.values()].map(idOf)}`;
+      if (key !== this.keptKey) { this.kept.clear(); this.keptKey = key; }
+    }
+    const list = this.rows("", 0, [], t, { dark: settings().dark !== false, ignored: this.inIgnored, git: this.git, highlight, dragAll, keep });
+    // A folder not gone through this time is no longer shown: its rows' views are let go, so it is not kept either.
+    for (const [prefix, seg] of this.kept) if (seg.pass !== this.pass) this.kept.delete(prefix);
+    this.pass++;
+    return list;
+  }
+
   // `s`: what every row needs. { dark, ignored: it is inside an
   // ignored folder, git: marks from the enclosing repo, shown: the row to highlight (shown()) }
   rows(prefix, depth, out, t, s) {
@@ -1008,8 +1055,22 @@ export default class Files extends View {
     const d = this.drag, aim = this.over?.dir ?? null, sel = this.selection ?? NONE;
     // Faded while dragged: the entry pressed, or all those a drag of several takes.
     const dragged = d?.moving && !d.out ? new Set((d.items ?? [d]).map(i => i.path)) : NONE;
-    for (const entry of this.entries.get(prefix) ?? []) {
-      if (out.length >= TOTAL) break;
+    const entries = this.entries.get(prefix) ?? [];
+    // A folder whose rows read as when they were last gone through is not gone through again: their views are shown as they are.
+    const stamp = s.keep ? `${idOf(entries)} ${depth} ${s.ignored} ${byDir(s.git).get(prefix ? ops.under(this.root, prefix) : this.root.replace(/\/+$/, "")) ?? ""} ${out.length + PER_FOLDER < TOTAL ? "" : out.length} ${s.keep.get(prefix) ?? ""} ${!aim ? "" : ops.within(prefix, aim) ? `in ${aim}` : ops.parent(aim) === prefix ? `at ${aim}` : ""}` : null;
+    const kept = stamp && this.kept.get(prefix);
+    if (kept?.stamp === stamp) {
+      kept.pass = this.pass;
+      for (let i = 0; i < kept.parts.length; i++) {
+        this.tree.push(kept.paths[i]); kept.parts[i].used = true; out.push(kept.parts[i].view);
+        if (kept.kids[i]) this.rows(kept.paths[i], depth + 1, out, t, { ...s, ...kept.kids[i] });
+      }
+      return out;
+    }
+    const seg = { stamp, pass: this.pass, paths: [], parts: [], kids: [] };
+    let whole = Boolean(stamp);
+    for (const entry of entries) {
+      if (out.length >= TOTAL) { whole = false; break; }
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path);
       const absolute = ops.under(this.root, path);
       const git = s.git, nested = entry.repo ? this.nestedGit.get(path) : null;
@@ -1018,14 +1079,18 @@ export default class Files extends View {
       let mark = (entry.dir ? git.changed[absolute] : null) ?? change?.mark;
       if (nested?.rootMark) mark = mix(mark, nested.rootMark);
       const ignored = s.ignored || git.ignored.has(absolute);
-      const icon = entry.dir ? folderIcon(entry.name, s.dark) : fileIcon(entry.name, s.dark);
       // A drop goes into the folder the pointer is on, or the one the file under it is in.
       const into = entry.dir ? path : prefix;
       const target = aim !== null && aim !== "" && ops.within(path, aim);
       // Selected with Cmd, Ctrl or Shift: its own color, apart from the editor's file and the hover.
       const picked = sel.has(path);
       this.tree.push(path);
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
+      // All a row is drawn from, and what its handlers hold.
+      // One number for most rows: cheap to make and to compare, as this runs for every row of every drawing.
+      const flags = depth << 12 | (open && 1) | (entry.dir && 2) | (entry.gone && 4) | (entry.repo && 8) | (ignored && 16) | (target && (path === aim ? 96 : 32)) | (picked && 128) | (path === s.highlight && 256) | (dragged.has(path) && 512);
+      const sig = mark || change || (picked && s.dragAll) ? `${flags}\n${mark}\n${change?.add}\n${change?.del}\n${change?.path}\n${change?.group}\n${picked && s.dragAll}` : flags;
+      const build = () => { const icon = entry.dir ? folderIcon(entry.name, s.dark) : fileIcon(entry.name, s.dark);
+        return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer()
         .when(target, el => el.bg(path === aim ? t.selected : t.hover))
         .when(!target && picked, el => el.bg(t.selection))
         .when(!target && !picked && path === s.highlight, el => el.bg(t.selected))
@@ -1043,6 +1108,7 @@ export default class Files extends View {
         .on_mouse_up("left", (e, cx) => { this.aim(into, cx); this.release(cx, path, e.click_count); })
         .on_mouse_down("right", (_e, cx) => {
           // One of several selected: the menu is for all of them.
+          const sel = this.selection ?? NONE; // as it is now: the row may have been drawn before it changed
           if (sel.size > 1 && sel.has(path)) {
             const paths = ordered(this.tree, sel);
             const selection = outermost(paths).map(p => ({ path: p, dir: Boolean(this.entry(p)?.dir) }));
@@ -1068,9 +1134,15 @@ export default class Files extends View {
         .when(!entry.dir && change?.add > 0, el => el.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${change.add}`)))
         .when(!entry.dir && change?.del > 0, el => el.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${change.del}`)))
         // A file says what happened to it; a folder only that something inside changed.
-        .when(Boolean(mark), el => el.child(entry.dir ? div().size(7).mx(1).flex_none().rounded(4).bg(markColor(t, mark)) : div().text_size(11).text_color(markColor(t, mark)).child(mark))));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t, { ...s, ignored: !entry.repo && ignored, git: entry.repo ? nested ?? EMPTY_GIT : git });
+        .when(Boolean(mark), el => el.child(entry.dir ? div().size(7).mx(1).flex_none().rounded(4).bg(markColor(t, mark)) : div().text_size(11).text_color(markColor(t, mark)).child(mark))); };
+      const made = this.list ? this.list.row(path, sig, build) : build(), part = this.list?.parts.get(path);
+      out.push(made);
+      if (!part || made !== part.view) whole = false; // drawn in place this once: gone through again next time
+      const kid = entry.dir && open ? { ignored: !entry.repo && ignored, git: entry.repo ? nested ?? EMPTY_GIT : git } : null;
+      seg.paths.push(path); seg.parts.push(part); seg.kids.push(kid);
+      if (kid) this.rows(path, depth + 1, out, t, { ...s, ...kid });
     }
+    if (whole) this.kept.set(prefix, seg); else this.kept.delete(prefix);
     return out;
   }
 
@@ -1156,10 +1228,14 @@ export default class Files extends View {
           (this.on ?? null) === reveal.on) this.reveal(cx);
     });
     this.tree = [];
+    
     const highlight = this.handle.is_focused() ? this.cursor ?? shown ?? this.entries.get("")?.[0]?.name : shown;
     // What a drag from a row of several selected hands a terminal: all of their paths.
     const dragAll = this.root && this.selection.size > 1 ? outermost([...this.selection]).map(p => ops.under(this.root, p)) : null;
-    const list = this.rows("", 0, [], t, { dark: settings().dark !== false, ignored: this.inIgnored, git: this.git, highlight, dragAll });
+    // What every row is drawn from: when it changes, all are drawn again.
+    this.list?.begin(`${settings().dark}\n${this.on}\n${this.git.root}\n${this.git.checkout}\n${this.root}\n${[...this.nestedGit].map(([path, git]) => `${path}:${git?.root}:${git?.checkout}`)}\n${Object.values(t).join()}`);
+    const list = this.listRows(t, highlight, dragAll);
+    this.list?.end();
     // What is no longer drawn (moved, trashed, gone in a refresh, in a folder folded) is no
     // longer selected.
     this.selection = prune(this.selection, this.tree);

@@ -41,7 +41,10 @@ export default class ClaudeUsage extends View {
 
   read(cx) {
     cx.spawn(async (cx) => {
-      try { this.text = await readTextFile(FILE); } catch {}
+      const text = await readTextFile(FILE).catch(() => this.text), now = Date.now();
+      // The marks of time gone move slowly: once a minute shows them.
+      if (text === this.text && now - this.drawn < 60000) return;
+      this.text = text; this.drawn = now;
       cx.notify();
     });
   }

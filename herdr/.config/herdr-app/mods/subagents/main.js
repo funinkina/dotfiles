@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Scrollbar, TextView, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
-import { focused, exec, appHome, theme, window, props, run, settings, layout } from "herdr";
+import { focused, exec, appHome, theme, window, props, run, settings, layout, shared } from "herdr";
 
 const HERE = `${appHome()}/mods/subagents`, SCAN = `${HERE}/scan.sh`;
 const lines = (text) => text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
@@ -20,7 +20,7 @@ function open(id) {
   return !body || (body.active === id && !find(root, "panel")?.hidden);
 }
 
-const ROW = 50, ROWS = 5;
+const ROW = 50, ROWS = 5, PICK = "subagents.pick";
 
 // "claude-haiku-4-5-20251001" -> "Haiku 4.5"
 export const modelName = (id) => id.replace(/^claude-|-\d{8}$/g, "").replace(/^[a-z]/, (c) => c.toUpperCase()).replace("-", " ").replace(/-/g, ".");
@@ -36,10 +36,10 @@ function mark(state, t) {
   return div().size(12).flex_none().flex().items_center().justify_center().child(div().size(6).rounded(3).bg(color));
 }
 
-function row({ id, state, title, detail, time, model, on, pick }, t) {
+function row({ state, title, detail, time, model, on }, t) {
   const line = (left, right) => h_flex().gap(8).items_center().child(left.flex_1().min_w(0).truncate()).child(div().flex_none().text_size(11).text_color(t.muted).child(right));
-  return h_flex().id(`agent-${id}`).h(ROW).px(8).py(5).gap(8).items_start().flex_none().rounded(7).cursor_pointer()
-    .when(on, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => pick(cx))
+  return h_flex().h(ROW).px(8).py(5).gap(8).items_start().flex_none().rounded(7).cursor_pointer()
+    .when(on, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected))
     .child(div().pt(4).flex_none().child(mark(state, t)))
     .child(v_flex().flex_1().min_w(0).gap(1)
       .child(line(div().text_color(t.foreground).child(title), time))
@@ -47,31 +47,54 @@ function row({ id, state, title, detail, time, model, on, pick }, t) {
 }
 
 // The panel's frame: its title, how many run, and the list.
-function panel(name, rows, running, empty, t) {
+// `list` holds what the rows are of; `id`, `make` and `pick` give one's key, what its row says, and what a click does.
+function panel(name, list, { id, make, pick }, running, empty, t) {
   const bare = props()?.bare === true;
   return v_flex().id(name).size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(12.5)
     .when(!bare, (el) => el.rounded(10).bg(t.background).border_1().border_color(t.border))
     .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
       .child(div().font_medium().child(name))
       .when(running > 0, (e) => e.child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${running} running`))))
-    .child(v_flex().id(`${name}-list`).flex_none().max_h(ROWS * ROW + 13).overflow_y_scrollbar().mode("always").p(6).border_b(1).border_color(t.border)
-      .children(rows.map((r) => row(r, t)))
-      .when(!rows.length, (e) => e.child(div().p(8).text_color(t.dim).child(empty))));
+    // Only the rows in view are drawn, however many there are.
+    .child(div().flex_none().p(6).border_b(1).border_color(t.border)
+      .when(list.length > 0, (e) => e.child(div().relative().h(Math.min(list.length, ROWS) * ROW)
+        .child(v_virtual_list(`${name}-rows`, list.length, ROW, (i) => id(list[i]), (range) => list.slice(range.start, range.end).map((item) => row(make(item), t))).size_full()
+          .on_item_click((key, cx) => { const item = list.find((item) => id(item) === key); if (item) pick(item, cx); }))
+        .child(Scrollbar.vertical(`${name}-rows`).absolute().inset_0())))
+      .when(!list.length, (e) => e.child(div().p(8).text_color(t.dim).child(empty))));
 }
 
 const ago = (at, now) => `${elapsed(at, now).split(" ")[0]} ago`;
+// Whether a list that reads the same must be drawn again: its times move while one runs, or ended a moment ago.
+const moving = (list, now) => list.some((a) => a.state === "running" || now - (a.updated ?? a.ended ?? 0) < 90e3);
+
+// The open subagent's steps, as a view of their own: its text is costly to lay out, and the list above is drawn far more often.
+const PANELS = new Map();
+class Steps extends View {
+  init({ panel }) { this.panel = PANELS.get(panel); }
+  render() { return this.panel.stepList(theme()); }
+}
 
 class Subagents {
   init(_props, cx) {
     this.agents = []; this.past = []; this.pastAt = 0; this.steps = []; this.open = null; this.loaded = null; this.follow = true;
     this.scroll = ScrollHandle.new();
+    PANELS.set(`${PANELS.size}`, this);
+    this.view = cx.new(Steps, { panel: `${PANELS.size - 1}` });
     this.refresh(cx);
+  }
+
+  // The steps' own view is drawn again when they, or what is said of the last one, changed.
+  redraw(cx) {
+    const live = this.agents.find((a) => a.file === this.open)?.state === "running", shown = `${this.loaded}|${this.open}|${live}`;
+    if (shown !== this.shownSteps) { this.shownSteps = shown; this.live = live; cx.notify(this.view); }
   }
 
   refresh(cx) {
     if (this.loading) return;
     this.loading = true;
     cx.spawn(async (cx) => {
+      const before = JSON.stringify([this.agents, this.error, this.open]);
       try {
         const rank = (a) => (a.state === "running" ? 0 : 1);
         // History costs more to read and rarely changes: once a minute.
@@ -83,12 +106,19 @@ class Subagents {
         const name = (a) => a.file.split("/").pop(), listed = new Set(live.map(name));
         this.agents = [...live, ...this.past.filter((a) => !listed.has(name(a)))].sort((a, b) => rank(a) - rank(b) || b.started - a.started);
         this.error = null;
+        // One clicked in the sidebar, within the last 10 s.
+        const want = shared(PICK);
+        if (want?.at && want.at !== this.wanted && Date.now() - want.at < 10e3 && this.agents.some((a) => a.file === want.file)) {
+          this.wanted = want.at; this.picked = want.file; this.show(want.file);
+        }
         // Move on to the newest running one, unless the user picked this one or it's still going.
         const open = this.agents.find((a) => a.file === this.open);
         if (!open || (open.state !== "running" && this.picked !== this.open)) this.show(this.agents.find((a) => a.file)?.file ?? this.open);
         await this.load();
       } catch (e) { this.error = String(e); }
-      finally { this.loading = false; cx.notify(); }
+      this.loading = false;
+      this.redraw(cx);
+      if (JSON.stringify([this.agents, this.error, this.open]) !== before || moving(this.agents, Date.now())) cx.notify();
     });
   }
 
@@ -118,9 +148,16 @@ class Subagents {
     this.show(file);
     cx.spawn(async (cx) => {
       try { await this.load(); } catch (e) { this.error = String(e); }
+      this.redraw(cx);
       cx.notify();
     });
+    this.redraw(cx);
     cx.notify();
+  }
+
+  stepList(t) {
+    return v_flex().id("subagent-steps").size_full().overflow_y_scroll().track_scroll(this.scroll).px(14).pb(14).gap(7)
+      .children(this.steps.map((s, i) => this.step(s, i, this.live, t)));
   }
 
   step(s, i, live, t) {
@@ -144,14 +181,13 @@ class Subagents {
     const running = this.agents.filter((a) => a.state === "running").length;
     const shown = this.agents.find((a) => a.file === this.open);
     const about = (a) => [a.type, a.terminal && `terminal ${a.terminal}`].filter(Boolean).join(" · ");
-    const rows = this.agents.map((a) => ({ id: a.terminal ?? a.file, state: a.state, title: a.title, on: Boolean(a.file) && a.file === this.open,
+    const make = (a) => ({ state: a.state, title: a.title, on: Boolean(a.file) && a.file === this.open,
       time: a.started ? elapsed(a.started, a.state === "running" ? now : a.updated) : "",
-      detail: a.state === "running" && a.step ? a.step : [a.state, a.state !== "running" && a.updated && ago(a.updated, now), about(a)].filter(Boolean).join(" · "), model: modelName(a.model), pick: (cx) => this.pick(a, cx) }));
-    return panel("Subagents", rows, running, this.error || (this.pastAt ? "No subagents in this session" : "Loading…"), t)
+      detail: a.state === "running" && a.step ? a.step : [a.state, a.state !== "running" && a.updated && ago(a.updated, now), about(a)].filter(Boolean).join(" · "), model: modelName(a.model) });
+    return panel("Subagents", this.agents, { id: (a) => a.terminal ?? a.file, make, pick: (a, cx) => this.pick(a, cx) }, running, this.error || (this.pastAt ? "No subagents in this session" : "Loading…"), t)
       .when(Boolean(shown), (e) => e.child(div().flex_none().px(14).py(7).truncate().text_size(11).text_color(t.dim)
         .child([about(shown), modelName(shown.model)].filter(Boolean).join(" · "))))
-      .child(v_flex().id("subagent-steps").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.scroll).px(14).pb(14).gap(7)
-        .children(this.steps.map((s, i) => this.step(s, i, shown?.state === "running", t))));
+      .child(div().flex_1().min_h(0).child(this.view));
   }
 }
 
@@ -179,6 +215,7 @@ class Shells {
     if (this.loading) return;
     this.loading = true;
     cx.spawn(async (cx) => {
+      const before = JSON.stringify([this.shells, this.error, this.open, this.loaded]);
       try {
         this.terminal = target() ?? this.terminal;
         const [{ session }, ...shells] = await scan("shells", this.terminal ?? "");
@@ -189,7 +226,8 @@ class Shells {
         if (!open || (open.state !== "running" && this.picked !== this.open)) this.show(shells[0]?.id ?? null);
         await this.load();
       } catch (e) { this.error = String(e?.message ?? e); }
-      finally { this.loading = false; cx.notify(); }
+      this.loading = false;
+      if (JSON.stringify([this.shells, this.error, this.open, this.loaded]) !== before || moving(this.shells, Date.now())) cx.notify();
     });
   }
 
@@ -230,11 +268,11 @@ class Shells {
   render() {
     const t = theme(), now = Date.now(), mono = settings().font_family ?? "JetBrains Mono", lines = this.lines;
     const state = (s) => (s.state === "error" && s.code !== null ? `exit code ${s.code}` : s.state);
-    const rows = this.shells.map((s) => ({ id: s.id, state: s.state, title: s.title, on: s.id === this.open, time: elapsed(s.started, s.ended ?? now),
-      detail: [state(s), s.ended && ago(s.ended, now), s.subagent && "from a subagent"].filter(Boolean).join(" · "), pick: (cx) => this.pick(s, cx) }));
+    const make = (s) => ({ state: s.state, title: s.title, on: s.id === this.open, time: elapsed(s.started, s.ended ?? now),
+      detail: [state(s), s.ended && ago(s.ended, now), s.subagent && "from a subagent"].filter(Boolean).join(" · ") });
     const shown = this.shells.find((s) => s.id === this.open);
     const empty = this.error || (this.read ? "No background shells in this session" : "Loading…");
-    return panel("Shells", rows, this.shells.filter((s) => s.state === "running").length, empty, t)
+    return panel("Shells", this.shells, { id: (s) => s.id, make, pick: (s, cx) => this.pick(s, cx) }, this.shells.filter((s) => s.state === "running").length, empty, t)
       .when(Boolean(shown), (e) => e
         .child(v_flex().id("shell-command").flex_none().max_h(110).overflow_y_scroll().mx(14).mt(10).px(10).py(7).rounded(8).bg(t.raised)
           .child(div().w_full().font_family(mono).text_size(SIZE).text_color(t.muted).child(shown.command || shown.title)))
@@ -260,8 +298,9 @@ export default class Panel extends View {
   }
 
   render(cx) {
-    const shown = open(this.id);
-    if (shown && this.shown === false) this.part.refresh(cx);
+    const shown = open(this.id), pick = this.id === "subagents" && shared(PICK)?.at;
+    if (shown && (this.shown === false || (pick && pick !== this.pick))) this.part.refresh(cx);
+    this.pick = pick;
     this.shown = shown;
     return this.part.render();
   }

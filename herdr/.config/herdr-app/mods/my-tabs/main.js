@@ -127,12 +127,14 @@ export default class Tabs extends View {
     this.widths = new Map();
     this.edges = { left: [], right: [] };
     this.running = { subagents: 0, shells: 0 };
+    this.closing = new Set();
     this.count(cx);
-    cx.timer.every(2500, cx => { this.watch(); if (window()?.visible !== false) this.count(cx); });
+    // Only while something may run: a session that waits starts nothing.
+    cx.timer.every(2500, cx => { this.watch(); if (window()?.visible !== false && (this.busy || this.running.subagents || this.running.shells)) this.count(cx); });
     if (checking()) return;
     // Here, not in the sidebar: a hidden mod gets no commands, and the tab bar always shows.
-    cx.spawn(async () => {
-      for (;;) this.jump(await nextCommand());
+    cx.spawn(async cx => {
+      for (;;) this.jump(await nextCommand(), cx);
     });
   }
 
@@ -145,8 +147,10 @@ export default class Tabs extends View {
     if (now && now !== this.agent) [this.previous, this.agent] = [this.agent, now];
   }
 
-  jump(command) {
-    if (command.startsWith("close")) return this.close(command);
+  jump(command, cx) {
+    if (command.startsWith("close")) return this.close(command, cx);
+    // From the sidebar's subagent rows, which have no panel of their own to open.
+    if (command === "panel-subagents") return this.choosePanel(spaces().find(s => s.active), "subagents", cx);
     this.watch();
     const list = agents();
     let to;
@@ -163,38 +167,47 @@ export default class Tabs extends View {
 
   // "close-<tab>", "close" (the tab in use) or "close-pane" (the pane in use). A new terminal in the same
   // folder takes the place of an agent's tab, and of a space's last one: Herdr closes the space with it.
-  async close(command) {
+  async close(command, cx) {
     const all = spaces(), here = all.find(s => s.active)?.tabs.find(tab => tab.active);
     if (command === "close-pane" && here?.panes !== 1) return run("pane.close");
     const id = ["close", "close-pane"].includes(command) ? here?.id : command.slice("close-".length);
     const space = all.find(s => s.tabs.some(tab => tab.id === id));
-    if (!space || this.closing === id) return;
+    if (!space || this.closing.has(id)) return; // a second press must not open a second one
     const tab = space.tabs.find(tab => tab.id === id);
     if (space.tabs.length === 1 || tab.panes === 1 && agents().some(a => a.tab === id)) {
-      this.closing = id; // a second press must not open a second one
+      // Gone from the bar at once: the new tab takes a process to make (run() doesn't say which tab it made; the command line does).
+      this.closing.add(id);
+      cx?.notify();
       let made;
       // The folder may be gone (a removed worktree): then Herdr chooses.
       for (const folder of [panes().find(p => p.tab === id && p.cwd)?.cwd ?? space.folder, undefined]) {
         made = await exec("herdr-app", ["do", "tab.new", JSON.stringify({ space: space.id, folder, focus: space.active && tab.active })]).catch(e => ({ code: 1, stderr: String(e) }));
         if (made.code === 0) break;
       }
-      this.closing = null;
-      if (made.code !== 0) return notify({ title: "Couldn't close the tab", body: made.stderr, level: "error" });
-      if (space.tabs.length > 1) run("tab.move", { id: JSON.parse(made.stdout).tab, index: tab.index });
+      if (made.code !== 0) { this.closing.delete(id); cx?.notify(); return notify({ title: "Couldn't close the tab", body: made.stderr, level: "error" }); }
+      // Where the tab is now: it may have been moved while the new one opened.
+      const at = spaces().find(s => s.id === space.id)?.tabs.find(tab => tab.id === id)?.index ?? tab.index;
+      let fresh; try { fresh = JSON.parse(made.stdout).tab; } catch {}
+      if (fresh && space.tabs.length > 1) run("tab.move", { id: fresh, index: at });
     }
     run("tab.close", { id });
+    // A close that was refused: the tab is shown again. (One that is gone has left `closing` already.)
+    cx?.timer.after(2000, cx => { if (this.closing.delete(id)) cx.notify(); });
   }
 
-  // How many subagents and shells the session in use has running.
+  // How many subagents and shells the session in use has running: asked when it starts or stops working, and while any run.
   count(cx) {
     if (this.counting) return;
+    const f = focused();
+    this.terminal = f?.shown ?? f?.terminal ?? f?.agent ?? this.terminal;
+    const claude = agents().some(a => a.address === this.terminal && a.app === "claude-code");
+    if (!claude) { if (this.running.subagents || this.running.shells) { this.running = { subagents: 0, shells: 0 }; cx.notify(); } return; }
     this.counting = true;
     cx.spawn(async cx => {
-      const f = focused();
-      this.terminal = f?.shown ?? f?.terminal ?? f?.agent ?? this.terminal;
-      const running = part => exec("sh", [`${appHome()}/mods/subagents/scan.sh`, part, this.terminal ?? ""]).then(r => (r.stdout.match(/^\{.*"state": ?"running"/gm) ?? []).length, () => 0);
-      const [subagents, shells] = await Promise.all([running("live"), running("shells")]);
+      const [subagents = 0, shells = 0] = (await exec("sh", [`${appHome()}/mods/subagents/scan.sh`, "counts", this.terminal]).catch(() => null))?.stdout.split(" ").map(Number) ?? [];
       this.counting = false;
+      const now = focused(), shown = now?.shown ?? now?.terminal ?? now?.agent ?? this.terminal;
+      if (shown !== this.terminal) return this.count(cx); // another session came into use meanwhile: its counts, not these
       if (subagents !== this.running.subagents || shells !== this.running.shells) { this.running = { subagents, shells }; cx.notify(); }
     });
   }
@@ -334,7 +347,7 @@ export default class Tabs extends View {
         cx.notify();
       })
       .children(items.map((item, i) => h_flex().id(`tab-menu-${i}`).h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).cursor_pointer()
-        .when(i === at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).on_click(() => pick(item))
+        .when(i === at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).on_click(() => pick(item))
         .child(svg(`mods/workspace-chrome/${item[1]}.svg`).size(14).flex_none().text_color(t.muted)).child(item[0])));
   }
 
@@ -360,7 +373,7 @@ export default class Tabs extends View {
         const lead = allPanes.find(p => p.tab === tab.id && p.program?.agent) ?? allPanes.find(p => p.tab === tab.id);
         const program = lead?.program;
         return h_flex().id(`hidden-tab-${tab.id}`).h(31).px(8).gap(9).rounded(7).items_center().flex_none()
-          .text_color(t.foreground).when(i === this.menu.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
+          .text_color(t.foreground).when(i === this.menu.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).cursor_pointer()
           .on_click(() => pick(tab))
           .child(div().size(14).flex_none().when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14))))
           .child(div().flex_1().min_w(0).truncate().child(label(tab, lead)))
@@ -374,7 +387,13 @@ export default class Tabs extends View {
     if (this.menu) return this.menu.target ? this.renderTabMenu(t) : this.renderMenu(t);
     this.watch();
     const space = spaces().find(p => p.active);
-    const shown = space?.tabs ?? [];
+    // A tab being closed is gone at once; its id is forgotten once Herdr has closed it.
+    const live = new Set(spaces().flatMap(s => s.tabs.map(tab => tab.id)));
+    for (const id of this.closing) if (!live.has(id)) this.closing.delete(id);
+    const shown = (space?.tabs ?? []).filter(tab => !this.closing.has(tab.id));
+    // The session in use, and whether it works: its counts are asked again when either changes.
+    const f = focused(), now = f?.shown ?? f?.terminal ?? f?.agent ?? this.terminal, working = agents().some(a => a.address === now && a.status === "working");
+    if (now !== this.terminal || working !== this.busy) { this.terminal = now; this.busy = working; cx.timer.after(0, cx => this.count(cx)); }
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();
@@ -414,7 +433,7 @@ export default class Tabs extends View {
 
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, icon, label, action, round = false, size = round ? 22 : 28) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
-      .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected))
       .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
     // A full-screen program that paints its own background (black, say) fills the sheet under the
     // active tab: the tab takes that color too, so it still reads as part of the sheet.
@@ -433,13 +452,13 @@ export default class Tabs extends View {
       const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
         .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium()
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
-        .when(!programSheet, el => el.hover(s => s.bg(t.hover)))
+        .when(!programSheet, el => el.hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)))
         .text_color(ink)
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
           if (!from) return; // the press was on the close button
-          if (from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
+          if (from !== c.id && this.shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
           else run("tab.select", { id: c.id });
         })
         .on_hover((on, cx) => { if (on) this.hovered = c.id; else if (this.hovered === c.id) this.hovered = null; cx.notify(); })
@@ -451,9 +470,10 @@ export default class Tabs extends View {
         .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(!squeeze && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         // Its room is kept on every tab, so that none grows under the pointer.
+        // A click's cx ends at close()'s first await, so it runs in a task of its own.
         .when(!squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().opacity(c.active || this.hovered === c.id ? 1 : 0).text_color((c.active && closeInk) || t.dim).hover(s => s.text_color(ink))
           .accessibility_label("Close tab").tooltip("Close tab")
-          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.close(`close-${c.id}`); }).child(svg("mods/pane/close.svg").size(12))));
+          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); cx.spawn(cx => this.close(`close-${c.id}`, cx)); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
         .when(c.active && !compact, el => el.px(9))
         // A rename or status dot on this or an earlier tab can push the active one out.
@@ -480,14 +500,14 @@ export default class Tabs extends View {
     // How many tabs are off that side; a click lists them.
     const more = (side, hidden) => div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center().when(side === "left", el => el.mr(4)).when(side === "right", el => el.ml(4).mr(6))
       .child(h_flex().id(`more-${side}`).h(22).px(7).items_center().rounded(11).text_size(11.5).font_medium()
-        .bg(t.raised).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+        .bg(t.raised).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected))
         .accessibility_label(`${hidden.length} more tabs`).tooltip(`${hidden.length} more`)
         .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "my-tabs", kind: "popup", width: 220,
           height: Math.min(310, hidden.length * 31 + 10), props: { hidden } }))
         .child(side === "left" ? `‹ ${hidden.length}` : `${hidden.length} ›`));
-    const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
+    const rect = () => PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
     const fade = side => div().absolute().top(0).h_full().w(36).when(side === "left", el => el.left(0)).when(side === "right", el => el.right(0))
-      .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
+      .child(globalThis.window.paint_path(rect(), Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
     this.syncPanel(space, panel, body, enabled, cx);
     const panelButton = (id, name, icon, count = this.running[id]) => {
@@ -496,13 +516,13 @@ export default class Tabs extends View {
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
         .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
         .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
+        .hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).on_mouse_down("left", stop)
         .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(running ? svg("mods/workspace-chrome/spinner.svg").size(13).text_color(t.working).spin(900) : svg(icon).size(14))
         .when(panelLabels, el => el.child(label));
     };
     const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
-    return h_flex().id("sheet-tab-row").relative().size_full().min_w(0).pl(left).pr(right)
+    const bar = h_flex().id("sheet-tab-row").relative().size_full().min_w(0).pl(left).pr(right)
       .on_size_change(({ width }, cx) => {
         if (width === this.rowWidth) return;
         this.rowWidth = width;
@@ -513,7 +533,7 @@ export default class Tabs extends View {
       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
       .when(Boolean(sidebar?.hidden), el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .child(Button.new("restore-sidebar").size(28).flex_none().flex().items_center().justify_center().rounded(6)
-          .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).focus(s => s.bg(t.selected))
+          .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.bg(t.selected)).focus(s => s.bg(t.selected))
           .accessibility_label("Show sidebar").tooltip("Show sidebar").on_mouse_down("left", stop)
           .on_click(toggleSidebar).child(svg("mods/workspace-chrome/sidebar.svg").size(15)))))
       .when(hiddenLeft.length > 0, el => el.child(more("left", hiddenLeft)))
@@ -538,5 +558,6 @@ export default class Tabs extends View {
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))
           .child(button("close-window", windowIcon("close"), "Close window", () => run("window.close"), !windows, captionSize)))));
+    return bar;
   }
 }
