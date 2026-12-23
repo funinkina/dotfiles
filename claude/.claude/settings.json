@@ -138,6 +138,9 @@
     },
     "claude-opus-5-5": {
       "effortLevel": "high"
+    },
+    "claude-opus-5-6": {
+      "effortLevel": "xhigh"
     }
   },
   "awaySummaryEnabled": false,
@@ -156,6 +159,7 @@
   "verbose": false,
   "preferredNotifChannel": "ghostty",
   "switchModelsOnFlag": false,
+  "remoteControlAtStartup": true,
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,
   "autoMode": {
@@ -175,6 +179,5 @@
       "**Primary use of Claude Code**: general-purpose coding assistant (personal/hobby use, per Claude Max subscription)",
       "**Trusted repo**: none — this repo (/Users/aryank/Projects) has no tracked files and no git remotes configured"
     ]
-  },
-  "remoteControlAtStartup": true
+  }
 }
