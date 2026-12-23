@@ -50,7 +50,6 @@ function findNode(node, id) {
   return null;
 }
 
-const LOCATE = "space-agents.locate"; // set by the top's button, for the list to show the current space
 
 function toggleSidebar() {
   const root = layout();
@@ -548,7 +547,7 @@ class SpaceList {
       const focused = !closed && inside.focused(r.w.id), dragged = this.pressed === r.w.id || this.over === r.w.id;
       const own = [r.w.name, r.w.tabs?.map(tab => tab.id).join(), r.w.active, r.w.status, r.i, r.tree, r.g && Object.values(r.g), fill, collapsed, closed, focused, dragged && [this.pressed, this.over, fromIndex], lettersOn(), this.hovered === r.w.id];
       // One child per space, so activeAt still counts spaces. A space that reads the same is one view, rows and all.
-      return this.lazy(`group-${r.w.id}`, closed || !inside.sig ? own : own.concat(inside.sig(r.w.id)), () => v_flex().flex_none().gap(collapsed ? 0 : 1)
+      return this.lazy(`group-${r.w.id}`, closed || !inside.sig ? own : own.concat(inside.sig(r.w.id)), () => v_flex().flex_none().gap(collapsed ? 6 : 1)
         .child(this.lazy(`space-${r.w.id}`, own, () => collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp, focused)))
         .children(closed ? [] : inside.rows(r.w.id, r.tree)));
     };
@@ -862,8 +861,16 @@ function mark(t, status) {
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
   if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
   const dot = div().size(7).rounded_full();
-  if (status === "idle") return slot.child(dot.border(1.5).border_color(t.idle ?? t.dim));
+  if (status === "idle") return slot.child(dot.border(1.5).border_color(t.ansi2));
+  if (status === "past") return slot.child(svg("mods/workspace-chrome/clock.svg").size(11).text_color(t.dim).opacity(0.7));
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
+}
+
+// mark() a size down, for the folded sidebar's corner badges.
+function badge(t, status) {
+  if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(8).text_color(t.working).spin(900);
+  const dot = div().size(6).rounded_full();
+  return status === "idle" ? dot.border(1.5).border_color(t.ansi2) : dot.bg(t[status] ?? t.dim);
 }
 
 // An agent's row: its title at LINE.top, with a line about it below.
@@ -1083,8 +1090,9 @@ class AgentList {
     const title = detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     return v_flex().id(`agent-${a.address}`).relative().h(two ? ROW : 34).pl(indent).pr(10).gap(1).rounded(9).flex_none().justify_center()
+      .when(a.status === "working", el => el.bg(t.working + "0d"))
       .when(blocked, el => el.bg(t.blocked + "14"))
-      .when(a.focused, el => el.bg(t.selected))
+      .when(a.focused, el => el.bg(t.accent + "1f").child(div().absolute().left(0).top(10).bottom(10).w(3).rounded_full().bg(t.accent)))
       .hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).cursor_pointer()
       .tooltip([[blocked && "Needs you", a.space_name, detail, machine].filter(Boolean).join(" · "), text].filter(Boolean).join("\n"))
       .on_hover((over, cx) => {
@@ -1097,7 +1105,7 @@ class AgentList {
         .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
           .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
         .child(h_flex().flex_1().min_w(0).items_center().gap(5)
-          .child(div().min_w(0).truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title)))
+          .child(div().min_w(0).truncate().text_color(t.foreground).when(a.focused, el => el.font_medium()).child(title)))
         .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
         .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
           .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
@@ -1119,7 +1127,7 @@ class AgentList {
         .when(full >= CONTEXT_HIGH, el => el.child(div().id(`context-${a.address}`).flex_none().text_size(11.5).text_color(full >= CONTEXT_FULL ? t.ansi1 : t.ansi3)
           .tooltip("Context used").child(`${full}%`)))
         .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(blocked ? t.blocked : t.dim).child(duration))))
-      .when(two, el => el.child(div().h(18).pl(pic ? 23 : 0).truncate().text_size(12).text_color(t.dim).child(text)))
+      .when(two, el => el.child(div().h(18).pl(pic ? 23 : 0).truncate().text_size(12).text_color(a.focused ? t.muted : t.dim).child(text)))
       .child(gutter(t, a.status, two ? LINE : { top: 7, height: 20 }));
   }
 
@@ -1201,11 +1209,12 @@ class AgentList {
       order: ids => setAgentOrder(ids.flatMap(under).map(a => a.address)),
       rows: (id, tree) => under(id).flatMap(a => {
         // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
-        if (rail) return [this.lazy(`agent-${a.address}`, ["rail", a.status, a.focused, a.pane, a.space_name, a.tab_name, a.program?.key], () => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
-          .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).active(s => s.bg(t.selected))
+        if (rail) return [this.lazy(`agent-${a.address}`, ["rail", a.status, a.focused, a.pane, a.space_name, a.tab_name, a.program?.key], () => railCell(h_flex().id(`agent-${a.address}`).relative().w(RAIL_CELL).h(26)
+          .rounded(6).flex_none().items_center().justify_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).active(s => s.bg(t.selected))
           .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
-          .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(t.muted).child("•")))
-          .child(mark(t, a.status))))];
+          .child(appIcon(a.program, 15, t) ?? div().text_color(t.muted).child("•"))
+          // The status as a badge on the icon's corner, so the icon stays in line with the spaces' marks.
+          .child(h_flex().absolute().right(3).bottom(2).size(10).rounded_full().items_center().justify_center().bg(a.focused ? t.selected : t.chrome).child(badge(t, a.status)))))];
         const kids = helpers.get(a.address), subs = subsOf(a);
         const forced = kids.some(k => k.status === "blocked");
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
@@ -1247,11 +1256,12 @@ function shells() {
   });
 }
 
-const shellRow = (t, p, indent) => h_flex().id(`shell-${p.terminal}`).h(32).pl(indent).pr(8).gap(8).rounded(9).flex_none().items_center()
-  .when(p.shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).cursor_pointer().tooltip(p.cwd ?? p.title)
+const shellRow = (t, p, indent) => h_flex().id(`shell-${p.terminal}`).relative().h(32).pl(indent).pr(8).gap(8).rounded(9).flex_none().items_center()
+  .when(p.shown, el => el.bg(t.accent + "1f").child(div().absolute().left(0).top(9).bottom(9).w(3).rounded_full().bg(t.accent))).hover(s => s.bg(t.hover)).active(s => s.bg(t.selected)).cursor_pointer().tooltip(p.cwd ?? p.title)
   .on_click(() => run("pane.focus", { pane: p.pane }))
-  .child(h_flex().w(15).flex_none().opacity(0.7).child(appIcon(p.program, 15, t) ?? div()))
-  .child(div().flex_1().min_w(0).truncate().text_color(p.shown ? t.foreground : t.muted).child(p.label))
+  .child(h_flex().w(15).flex_none().child(appIcon(p.program, 15, t) ?? div()))
+  .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(p.label))
+  .child(gutter(t, "idle", { top: 6, height: 20 }))
   .child(rowButton(t, `end-${p.terminal}`, "file-explorer/trash", "Close", () => end(p, p.label)));
 
 // ---- past Claude sessions
@@ -1324,7 +1334,7 @@ class PastList {
   rows(t, space, list, indent) {
     const all = this.open.has(space), more = list.length - PAST_SHOWN;
     const now = Date.now();
-    const rows = list.slice(0, all ? PAST_MOST : PAST_SHOWN).map(s => { const ago = age(now - s.at * 1000); return this.lazy(`past-${space}-${s.id}`, [s.title, s.cwd, ago, indent], () => h_flex().id(`past-${space}-${s.id}`).h(30).pl(indent).pr(10).gap(8).rounded(9).flex_none().items_center()
+    const rows = list.slice(0, all ? PAST_MOST : PAST_SHOWN).map(s => { const ago = age(now - s.at * 1000); return this.lazy(`past-${space}-${s.id}`, [s.title, s.cwd, ago, indent], () => h_flex().id(`past-${space}-${s.id}`).relative().h(30).pl(indent).pr(10).gap(8).rounded(9).flex_none().items_center()
       .hover(st => st.bg(t.hover)).active(st => st.bg(t.selected)).cursor_pointer().tooltip(`Open again · ${s.title} · ${s.cwd}`)
       .on_click((_e, cx) => {
         this.opened.set(s.id, Date.now());
@@ -1333,7 +1343,8 @@ class PastList {
       })
       .child(image("icons/claude.svg").size(15).flex_none().opacity(0.4))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(s.title))
-      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago))); });
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago))
+      .child(gutter(t, "past", { top: 5, height: 20 }))); });
     if (more > 0) rows.push(this.lazy(`past-more-${space}`, [all, more, indent], () => h_flex().id(`past-more-${space}`).h(26).pl(indent).pr(10).gap(8).rounded(9).flex_none().items_center()
       .text_size(11.5).text_color(t.dim).cursor_pointer().hover(st => st.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => {
@@ -1361,7 +1372,6 @@ export default class SpaceAgents extends View {
   init(_props, cx) {
     this.part = props()?.part;
     if (this.part === "top") return;
-    this.located = shared(LOCATE);
     const persist = !checking();
     this.spaces = new SpaceList(cx, persist);
     this.agents = new AgentList(cx, persist);
@@ -1436,20 +1446,18 @@ export default class SpaceAgents extends View {
   }
 
   top(t, narrow, mac, width) {
-    const toggle = this.button(t, "sheet-sidebar-toggle", "sidebar", narrow ? "Expand sidebar" : sidebarMode() === "hide" ? "Hide sidebar" : "Fold sidebar", toggleSidebar);
     const lights = mac && !window()?.fullscreen; // the window's buttons, at the left of this row
+    const fold = formatShortcut(keys().find(k => k.section === "global" && k.action === "my-tabs.sidebar")?.keys, mac);
+    const toggle = this.button(t, "sheet-sidebar-toggle", "sidebar", `${narrow ? "Expand sidebar" : sidebarMode() === "hide" ? "Hide sidebar" : "Fold sidebar"}${fold ? ` · ${fold}` : ""}`, toggleSidebar);
     if (narrow) {
       const rail = h_flex().size_full().justify_center();
       return lights && window()?.titlebar === "none" ? rail : rail.pt(11).items_center().child(toggle);
     }
-    const hint = formatShortcut(keys().find(k => k.section === "global" && k.action === "app.palette")?.keys, mac);
-    // pt(11): in line with the tab labels.
-    return h_flex().size_full().pt(11).pl(lights ? 84 : 15).pr(8).gap(2).items_center()
-      .child(h_flex().flex_1().min_w(0).gap(8).items_center().when(!lights || width >= 240, el => el
-        .child(image("frame/welcome/herdr.png").size(17).rounded(4).flex_none())
-        .child(div().min_w(0).truncate().text_size(14).font_medium().text_color(t.foreground).child("Herdr"))))
-      .child(this.button(t, "sheet-locate", "space-agents/locate", "Show the current space", () => setShared(LOCATE, Date.now())))
-      .child(this.button(t, "sheet-search", "search", `Search or run${hint ? ` · ${hint}` : ""}`, () => run("app.palette")))
+    // pt(11): in line with the tab labels. The logo is centred on the sidebar, whatever is at its ends.
+    return h_flex().size_full().relative().pt(11).pr(8).items_center().justify_end()
+      .when(!lights || width >= 240, el => el.child(h_flex().absolute().inset_0().pt(11).gap(8).items_center().justify_center()
+        .child(image("frame/welcome/herdr.png").size(22).rounded(5).flex_none())
+        .child(div().text_size(16).font_medium().text_color(t.foreground).child("Herdr"))))
       .child(toggle);
   }
 
@@ -1488,11 +1496,6 @@ export default class SpaceAgents extends View {
 
   spaceList(t, narrow) {
     const allSpaces = spaces(), ids = allSpaces.map(s => s.id), current = allSpaces.find(s => s.active)?.id;
-    if (shared(LOCATE) !== this.located) {
-      this.located = shared(LOCATE);
-      if (this.spaces.closed.has(current)) this.spaces.toggle(current);
-      this.revealed = null;
-    }
     // The last drawing threw, maybe at a view Herdr had released: this one draws every row in place, and they are made again.
     if (this.drawing) { this.lost = [...this.lost ?? [], ...[...this.rows.values()].map(row => row.view).filter(Boolean)]; this.rows.clear(); }
     this.drawing = true;
@@ -1527,7 +1530,7 @@ export default class SpaceAgents extends View {
             .child(this.button(t, "sheet-only", "space-agents/only", "Fold all but the current space", (_e, cx) => { this.spaces.close(ids.filter(id => id !== current)); this.spaces.redraw(cx); }))
             .child(this.button(t, "sheet-fold", "space-agents/fold", allClosed ? "Unfold all" : "Fold all", (_e, cx) => { this.spaces.close(allClosed ? [] : ids); this.spaces.redraw(cx); })))
           .child(this.button(t, "sheet-new-space", "plus", "New space…", (_e, cx) => this.newSpace(cx))))))
-      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).gap(narrow ? 0 : 2).px(narrow ? 0 : 8)
+      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).gap(narrow ? 6 : 2).px(narrow ? 0 : 8)
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
           if (this.spaces.activeAt < 0) return;

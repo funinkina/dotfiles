@@ -85,6 +85,19 @@ var Rows = class {
     if (this.due) return this.wake?.();
     for (const part of this.parts.values()) if (!part.used) return this.wake?.();
   }
+  // Draws `draw()`, which asks for rows. Herdr can release a row's view while it is kept here, and mounting one then
+  // throws: `draw` runs again with every row drawn in place, and the views are made again.
+  guard(draw) {
+    try {
+      return draw();
+    } catch (e) {
+      if (!String(e?.message).includes("has been released")) throw e;
+      this.lost = [...this.lost ?? [], ...[...this.parts.values()].map((p) => p.view).filter(Boolean)];
+      this.parts.clear();
+      this.gen++;
+      return draw();
+    }
+  }
   // A row's view, once it shows what `sig` (a string) says; until then (one frame) the row is drawn in place.
   row(key2, sig, build) {
     if (!this.wake) return build();

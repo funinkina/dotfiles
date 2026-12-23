@@ -36,7 +36,7 @@
     "shift-f2": "space.rename",
     "cmd-/": "app.help",
     "cmd-shift-/": "app.help",
-    "cmd-b": "layout.toggle:sidebar",
+    "cmd-b": "my-tabs.sidebar",
     "cmd-alt-b": "layout.toggle:panel",
     "f7": "repo-changes.next-change",
     "shift-f7": "repo-changes.previous-change",

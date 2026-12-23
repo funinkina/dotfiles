@@ -76,5 +76,17 @@ try {
   for (const path of ["b.txt", "c.txt", "c.txt"]) panel.show(path, "unstaged");
   await settle();
   assert.deepEqual(opened.slice(2).map((o) => o.name), ["b.txt", "c.txt"]);
+
+  // A row view Herdr released while it was kept: the list is drawn again with the row in place, and the view let go.
+  const { Rows } = await import("./src/rows.js");
+  const rows = new Rows({ spawn() {} }), dead = {};
+  rows.wake = () => {};
+  rows.begin("x"); rows.row("a", "1", () => "built"); rows.end();
+  Object.assign(rows.parts.get("a"), { view: dead, sig: "1" });
+  rows.begin("x");
+  const drawn = rows.guard(() => { const r = rows.row("a", "1", () => "built"); if (r === dead) throw new Error("this Entity has been released and can no longer be mounted"); return r; });
+  rows.end();
+  assert.equal(drawn, "built"); assert.deepEqual(rows.lost, [dead]);
+  assert.throws(() => rows.guard(() => { throw new Error("other"); }), /other/);
   console.log("ok");
 } finally { rmSync(top, { recursive: true, force: true }); }

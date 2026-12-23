@@ -91,6 +91,19 @@ var Rows = class {
     if (this.due) return this.wake?.();
     for (const part of this.parts.values()) if (!part.used) return this.wake?.();
   }
+  // Draws `draw()`, which asks for rows. Herdr can release a row's view while it is kept here, and mounting one then
+  // throws: `draw` runs again with every row drawn in place, and the views are made again.
+  guard(draw) {
+    try {
+      return draw();
+    } catch (e) {
+      if (!String(e?.message).includes("has been released")) throw e;
+      this.lost = [...this.lost ?? [], ...[...this.parts.values()].map((p) => p.view).filter(Boolean)];
+      this.parts.clear();
+      this.gen++;
+      return draw();
+    }
+  }
   // A row's view, once it shows what `sig` (a string) says; until then (one frame) the row is drawn in place.
   row(key, sig, build) {
     if (!this.wake) return build();
@@ -3311,7 +3324,7 @@ ${Object.values(t).join()}`);
       }
     }).when(Boolean(this.dragging), (e) => e.on_window_mouse_move((m, cx2) => this.drag(m, zoom, tall2, cx2)).on_window_mouse_up("left", (_m, cx2) => this.drop(cx2))).child(this.head(t));
     if (!this.root) el.child(div7().p(14).text_color(t.dim).child(this.error ?? (this.loading ? "Reading the repository…" : "No folder")));
-    else el.child(this.view === "refs" ? this.refs(t) : this.graph(t)).when(this.view !== "refs" || this.sel?.kind === "stash", (e) => e.child(div7().flex_none().relative().h(lower).border_t(1).border_color(this.dragging ? t.accent : t.border).child(this.detail(t)).child(this.splitter(t, lower))));
+    else el.child(this.view === "refs" ? this.refs(t) : this.graph(t)).when(this.view !== "refs" || this.sel?.kind === "stash", (e) => e.child(div7().flex_none().relative().h(lower).border_t(1).border_color(this.dragging ? t.accent : t.border).child(this.list ? this.list.guard(() => this.detail(t)) : this.detail(t)).child(this.splitter(t, lower))));
     this.list?.end();
     const tasks = this.tasks;
     this.tasks = [];

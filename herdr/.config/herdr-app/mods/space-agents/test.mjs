@@ -11,7 +11,7 @@ globalThis.el = (kids = [], node = { kids }) => {
   const e = new Proxy(() => {}, { get: (_t, name) => name === "node" ? node : (...args) => {
     if (name === "id") node.id = args[0];
     if (name === "on_click") node.click = args[0];
-    if (name === "bg" && args[0] === "selected") node.on = true;
+    if (name === "bg" && ["selected", "accent1f"].includes(args[0])) node.on = true;
     if (name === "child") node.kids.push(args[0]);
     if (name === "children") node.kids.push(...args[0]);
     if (name === "when" && args[0]) args[1](e);
@@ -28,7 +28,7 @@ globalThis.data = {
 };
 const herdr = `
   const none = () => null;
-  export const checking = () => true, theme = () => ({ selected: "selected", blocked: "#f00", border: "#000" });
+  export const checking = () => true, theme = () => ({ selected: "selected", accent: "accent", working: "#00f", blocked: "#f00", border: "#000" });
   export const layout = () => ({ id: "sidebar", size: { px: globalThis.data.width ?? 268 } }), layoutOptions = () => ({}), window = none, shared = (key) => globalThis.data.shared?.[key] ?? null, props = () => globalThis.data.props ?? null;
   export const setAgentOrder = (order) => { globalThis.order = order; };
   const s = () => globalThis.data.spaces, a = () => globalThis.data.agents, k = () => globalThis.data.terminals, z = () => [], p = () => globalThis.data.panes ?? [];
@@ -100,9 +100,6 @@ assert.ok(press("space-fold-b").includes("agent-t3"));
 assert.deepEqual(press("sheet-only"), ["space-a*", "agent-t2", "agent-t1", "helper-t1-t4", "space-b", "space-empty"]);
 globalThis.data.agents[2].focused = true;
 assert.deepEqual(press("sheet-fold"), ["space-a*", "space-b", "space-empty"]);
-globalThis.data.shared = { "space-agents.locate": 1 };
-assert.deepEqual(again().slice(0, 2), ["space-a", "agent-t2*"]);
-press("sheet-fold");
 assert.equal(press("sheet-fold").length, 7);
 globalThis.data.agents[2].focused = false;
 
@@ -175,7 +172,7 @@ assert.deepEqual([Object.keys(view.agents.about), [...view.agents.stale]], [[], 
 // The row above the list.
 globalThis.data.props = { part: "top" };
 view = new SpaceAgents(); view.init(null, {}); clicks = {}; again();
-assert.deepEqual(Object.keys(clicks), ["sheet-locate", "sheet-search", "sheet-sidebar-toggle"]);
+assert.deepEqual(Object.keys(clicks), ["sheet-sidebar-toggle"]);
 globalThis.data.props = null;
 
 // Past sessions: under the space whose folder is nearest, home's own only, and not one that a terminal shows.

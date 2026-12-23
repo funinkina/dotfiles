@@ -151,6 +151,8 @@ export default class Tabs extends View {
     if (command.startsWith("close")) return this.close(command, cx);
     // From the sidebar's subagent rows, which have no panel of their own to open.
     if (command === "panel-subagents") return this.choosePanel(spaces().find(s => s.active), "subagents", cx);
+    // ⌘B: fold the sidebar to its rail, or open it again, as its button does.
+    if (command === "sidebar") return toggleSidebar();
     this.watch();
     const list = agents();
     let to;

@@ -1711,7 +1711,7 @@ export default class GitPanel extends View {
       // row says what its commit is, and the list has the panel's height for itself.
       .when(this.view !== "refs" || this.sel?.kind === "stash", (e) => e
         .child(div().flex_none().relative().h(lower).border_t(1).border_color(this.dragging ? t.accent : t.border)
-          .child(this.detail(t))
+          .child(this.list ? this.list.guard(() => this.detail(t)) : this.detail(t))
           .child(this.splitter(t, lower))));
     this.list?.end();
     const tasks = this.tasks;
