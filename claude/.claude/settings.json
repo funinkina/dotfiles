@@ -4,6 +4,9 @@
     "defaultMode": "auto"
   },
   "model": "opus",
+  "worktree": {
+    "bgIsolation": "none"
+  },
   "hooks": {
     "SessionStart": [
       {

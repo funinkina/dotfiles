@@ -71,6 +71,7 @@ End every task with one of:
 - Don't commit or push unless Aryan asks. Make the changes and summarize them.
 - Never add a `Co-Authored-By: Claude` trailer or a "Generated with Claude Code" line, or any other attribution, even when asked to commit or open a PR.
 - Never skip hooks with `--no-verify`; fix the underlying issue.
+- Work in the current directory. Don't create a worktree when its `git status` is clean, in background sessions too.
 
 ## Background jobs and backfills
 
