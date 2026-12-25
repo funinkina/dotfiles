@@ -4,9 +4,6 @@
     "defaultMode": "auto"
   },
   "model": "opus",
-  "worktree": {
-    "bgIsolation": "none"
-  },
   "hooks": {
     "SessionStart": [
       {
@@ -101,6 +98,9 @@
         ]
       }
     ]
+  },
+  "worktree": {
+    "bgIsolation": "none"
   },
   "workflowKeywordTriggerEnabled": false,
   "statusLine": {

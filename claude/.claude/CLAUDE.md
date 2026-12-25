@@ -43,6 +43,8 @@ For features and big changes, not small edits: name the outcome it moves (metric
 
 Simplest vanilla tech wins. No clever abstractions for hypothetical reuse. If two options are equally viable, name the trade-off and ask.
 
+Before choosing a model, test it on real user files, including the hardest ones.
+
 ### Skills
 
 - Use an installed skill (via the Skill tool) when the task matches its domain; don't re-implement it.
