@@ -80,4 +80,15 @@ assert.deepEqual(did, [["tab.move", "new1", 1], ["tab.close", "a"], ["tab.move",
   await bar.close("close-a", { notify() {}, timer: { after: (_ms, fn) => { later = fn; } } });
   assert.deepEqual(did, [["tab.close", "a"]]);
   assert.ok(bar.closing.has("a")); later({ notify() {} }); assert.ok(!bar.closing.has("a")); }
+// A new tab goes last, wherever it opened; those there at start, and one a close puts in its tab's place, stay.
+{ const cx = { timer: { after: (_ms, fn) => fn() } }, ends = new Tabs(); did = [];
+  const space = { id: "s", tabs: [{ id: "x", index: 1 }, { id: "y", index: 2 }] };
+  Object.assign(fake, { spaces: () => [space], run: (name, args) => did.push([name, args.id, args.index]) });
+  ends.toEnd(cx);
+  space.tabs = [{ id: "x", index: 1 }, { id: "n", index: 2 }, { id: "y", index: 3 }];
+  ends.toEnd(cx); ends.toEnd(cx);
+  assert.deepEqual(did, [["tab.move", "n", 3]]);
+  did = []; ends.placing = 1; space.tabs = [{ id: "x", index: 1 }, { id: "f", index: 2 }, { id: "y", index: 3 }, { id: "n", index: 4 }];
+  ends.toEnd(cx); ends.placing = 0; ends.toEnd(cx);
+  assert.deepEqual(did, []); }
 console.log("ok");

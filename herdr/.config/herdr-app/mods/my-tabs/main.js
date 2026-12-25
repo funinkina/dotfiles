@@ -181,20 +181,34 @@ export default class Tabs extends View {
       this.closing.add(id);
       cx?.notify();
       let made;
+      this.placing = (this.placing ?? 0) + 1; // the new tab takes this one's place, not the end
       // The folder may be gone (a removed worktree): then Herdr chooses.
       for (const folder of [panes().find(p => p.tab === id && p.cwd)?.cwd ?? space.folder, undefined]) {
         made = await exec("herdr-app", ["do", "tab.new", JSON.stringify({ space: space.id, folder, focus: space.active && tab.active })]).catch(e => ({ code: 1, stderr: String(e) }));
         if (made.code === 0) break;
       }
-      if (made.code !== 0) { this.closing.delete(id); cx?.notify(); return notify({ title: "Couldn't close the tab", body: made.stderr, level: "error" }); }
+      if (made.code !== 0) { this.placing--; this.closing.delete(id); cx?.notify(); return notify({ title: "Couldn't close the tab", body: made.stderr, level: "error" }); }
       // Where the tab is now: it may have been moved while the new one opened.
       const at = spaces().find(s => s.id === space.id)?.tabs.find(tab => tab.id === id)?.index ?? tab.index;
       let fresh; try { fresh = JSON.parse(made.stdout).tab; } catch {}
       if (fresh && space.tabs.length > 1) run("tab.move", { id: fresh, index: at });
+      this.placing--;
     }
     run("tab.close", { id });
     // A close that was refused: the tab is shown again. (One that is gone has left `closing` already.)
     cx?.timer.after(2000, cx => { if (this.closing.delete(id)) cx.notify(); });
+  }
+
+  // A new tab goes last, whichever tab was in use (Herdr puts one opened in view next to it). Only in a space
+  // seen before: the tabs of a new space, or those there at start, stay where they are.
+  toEnd(cx) {
+    const seen = this.seen ??= new Map(); // space -> its tab ids
+    for (const s of spaces()) {
+      const known = seen.get(s.id);
+      seen.set(s.id, new Set(s.tabs.map(tab => tab.id)));
+      if (!known || this.placing) continue;
+      for (const tab of s.tabs) if (!known.has(tab.id) && tab.index !== s.tabs.length) cx.timer.after(0, () => run("tab.move", { id: tab.id, index: s.tabs.length }));
+    }
   }
 
   // How many subagents and shells the session in use has running: asked when it starts or stops working, and while any run.
@@ -388,6 +402,7 @@ export default class Tabs extends View {
     const t = theme();
     if (this.menu) return this.menu.target ? this.renderTabMenu(t) : this.renderMenu(t);
     this.watch();
+    this.toEnd(cx);
     const space = spaces().find(p => p.active);
     // A tab being closed is gone at once; its id is forgotten once Herdr has closed it.
     const live = new Set(spaces().flatMap(s => s.tabs.map(tab => tab.id)));
